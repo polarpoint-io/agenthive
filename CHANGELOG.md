@@ -1,3 +1,11 @@
+## [1.14.1](https://github.com/polarpoint-io/agenthive/compare/v1.14.0...v1.14.1) (2026-12-04)
+
+
+### Bug Fixes
+
+* **db:** pass the env-fact LIKE pattern as a parameter ([8dfa453](https://github.com/polarpoint-io/agenthive/commit/8dfa453b740a43954369be2ba1a62a63787b2d07))
+* **db:** pass the env-fact LIKE pattern as a parameter ([d198430](https://github.com/polarpoint-io/agenthive/commit/d1984303dd9ad6449e1619ad783601c0274cc44f))
+
 # [1.14.0](https://github.com/polarpoint-io/agenthive/compare/v1.13.0...v1.14.0) (2026-11-26)
 
 
