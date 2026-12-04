@@ -442,7 +442,9 @@ class PostgresBackend:
             conn.close()
 
     def _to_pg(self, sql: str) -> str:
-        # Our SQL never contains a literal "?" outside of placeholders.
+        # Our SQL never contains a literal "?" outside of placeholders, nor
+        # a literal "%": psycopg2 reads it as a format directive. Pass LIKE
+        # patterns as parameters.
         return sql.replace("?", "%s")
 
     def execute(self, sql: str, params: tuple = ()):
@@ -1118,11 +1120,11 @@ class Store:
             "         WHERE f.node_id = n.id AND f.verdict = 'confirmed') as confirmations "
             "FROM memory_nodes n "
             "WHERE n.team_id = ? AND n.status = 'approved' "
-            "  AND n.tags LIKE '%env-fact%' "
+            "  AND n.tags LIKE ? "
             "  AND NOT EXISTS (SELECT 1 FROM memory_feedback f "
             "                   WHERE f.node_id = n.id AND f.verdict = 'contradicted') "
             "ORDER BY confirmations DESC, n.created_at ASC LIMIT ?",
-            (team_id, limit),
+            (team_id, "%env-fact%", limit),
         )
         return [dict(r) for r in rows]
 
