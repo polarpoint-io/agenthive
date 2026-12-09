@@ -1693,7 +1693,11 @@ class Store:
             "WHERE u.team_id = ? AND u.work_kind != '' AND u.model != '' "
             "  AND u.cost_usd IS NOT NULL "
             "GROUP BY u.work_kind, u.model "
-            "HAVING runs >= ? "
+            # COUNT(*), not the `runs` alias: SQLite resolves an output
+            # alias in HAVING and Postgres does not, so the alias form
+            # passed every local test and failed only on the Postgres
+            # job.
+            "HAVING COUNT(*) >= ? "
             "ORDER BY u.work_kind, avg_cost_usd ASC",
             (team_id, max(1, minimum_samples)),
         )
