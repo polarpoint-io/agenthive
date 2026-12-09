@@ -97,7 +97,15 @@ CREATE TABLE IF NOT EXISTS memory_nodes (
     reviewed_by TEXT,
     reject_reason TEXT,
     auto_approved INTEGER NOT NULL DEFAULT 0,
-    rule_id TEXT
+    rule_id TEXT,
+    -- How much use this note would be to an AGENT, graded at write time
+    -- from the title and body alone (governance.usefulness). Stored
+    -- rather than computed on read so the review queue can order by it
+    -- without re-scoring the whole table on every page load. The live
+    -- grade recombines this with corroboration, which changes after
+    -- the write.
+    usefulness_score INTEGER,
+    usefulness_grade TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_memory_team_status
@@ -428,6 +436,16 @@ class SqliteBackend:
                 conn.execute("ALTER TABLE users ADD COLUMN azure_oid TEXT")
             except sqlite3.OperationalError:
                 pass  # already has the column
+            for column, kind in (("usefulness_score", "INTEGER"),
+                                 ("usefulness_grade", "TEXT")):
+                try:
+                    conn.execute(
+                        f"ALTER TABLE memory_nodes ADD COLUMN {column} {kind}")
+                except sqlite3.OperationalError:
+                    pass  # already has the column
+                # Existing rows keep NULL rather than being back-filled
+                # with a guess. An ungraded node is ungraded, and the
+                # UI says so instead of showing it a fabricated E.
             # Only one AgentHive user per Azure AD object id - a partial
             # index (NULLs excluded) rather than a plain UNIQUE column
             # constraint, since most rows never get linked. Created here,
@@ -499,6 +517,10 @@ class PostgresBackend:
                 # support IF NOT EXISTS here, so no try/except needed.
                 cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS token_expires_at TEXT")
                 cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS azure_oid TEXT")
+                cur.execute("ALTER TABLE memory_nodes ADD COLUMN IF NOT EXISTS "
+                            "usefulness_score INTEGER")
+                cur.execute("ALTER TABLE memory_nodes ADD COLUMN IF NOT EXISTS "
+                            "usefulness_grade TEXT")
                 # See the matching comment in SqliteBackend.__init__ for
                 # why this index is created here rather than inline in
                 # SCHEMA.
@@ -943,6 +965,14 @@ class Store:
         tags = tags or []
         links_list = links or []
 
+        # Graded before the automatic decision below, so an auto-approve
+        # rule cannot wave through a note nothing could ever use. The
+        # grade does not block the write - body quality is a judgement,
+        # and refusing one over a missing backtick would lose real
+        # knowledge - but it is recorded, surfaced in review and
+        # orderable, which is what makes a bad note cheap to spot.
+        graded = governance.usefulness(title, body, tags)
+
         # ---- the automatic decision, in strict precedence order ----
         #
         # 1. A reserved tag outranks everything. security_alert and
@@ -1002,13 +1032,15 @@ class Store:
         self.backend.execute(
             "INSERT INTO memory_nodes "
             "(id, team_id, agent_id, task_id, tier, title, body, tags, links, status, "
-            " created_at, reviewed_at, reviewed_by, auto_approved, rule_id, reject_reason) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " created_at, reviewed_at, reviewed_by, auto_approved, rule_id, reject_reason, "
+            " usefulness_score, usefulness_grade) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (node_id, team_id, agent_id, task_id, tier, title, body,
              json.dumps(tags), json.dumps(links_list), status,
              now(), reviewed_at, reviewed_by,
              1 if rule else 0, rule["id"] if rule else None,
-             reject_reason or ""),
+             reject_reason or "",
+             graded["score"], graded["grade"]),
         )
         return self.get_memory(node_id)
 
@@ -1016,13 +1048,156 @@ class Store:
         row = self.backend.query_one("SELECT * FROM memory_nodes WHERE id = ?", (node_id,))
         return _row_to_node(row) if row else None
 
-    def list_pending(self, team_id: str):
+    def list_pending(self, team_id: str, order: str = "created"):
+        """Everything waiting on a human.
+
+        `order="usefulness"` puts the notes worth approving at the top
+        and the ones worth rejecting at the bottom, which is the order
+        a queue is actually worked in: the obvious yeses and the
+        obvious noes are both fast, and the middle is where the
+        thinking goes. NULL scores (written before grading existed)
+        sort with the middle rather than the bottom, because ungraded
+        is not the same as bad.
+        """
+        clause = "ORDER BY created_at"
+        if order == "usefulness":
+            clause = ("ORDER BY COALESCE(usefulness_score, 55) DESC, "
+                      "created_at ASC")
         rows = self.backend.query_all(
             "SELECT * FROM memory_nodes WHERE team_id = ? AND status = 'pending' "
-            "ORDER BY created_at",
+            + clause,
             (team_id,),
         )
         return [_row_to_node(r) for r in rows]
+
+    def live_usefulness(self, node: dict) -> dict:
+        """The grade as it stands now, corroboration included.
+
+        The stored score is what the note looked like when it was
+        written. This re-runs it with the verdicts later sessions
+        actually recorded, which is the only part that can move after
+        the write - and the part that carries a note to an A or drags a
+        contradicted one down.
+        """
+        counts = self.backend.query_all(
+            "SELECT verdict, COUNT(*) AS n FROM memory_feedback "
+            "WHERE node_id = ? GROUP BY verdict",
+            (node["id"],),
+        )
+        tally = {r["verdict"]: int(r["n"]) for r in counts}
+        return governance.usefulness(
+            node.get("title", ""), node.get("body", ""), node.get("tags"),
+            confirmations=tally.get("confirmed", 0),
+            contradictions=tally.get("contradicted", 0))
+
+    def global_usefulness_histogram(self) -> dict:
+        """The same histogram across every team, for the /metrics gauge.
+
+        No team label: unbounded label cardinality is how a metrics
+        endpoint turns into a memory leak. Per-team detail lives on the
+        team's own endpoint.
+        """
+        rows = self.backend.query_all(
+            "SELECT usefulness_grade AS grade, COUNT(*) AS n "
+            "FROM memory_nodes WHERE status = 'approved' "
+            "GROUP BY usefulness_grade", ())
+        out = {letter: 0 for _, letter, _ in governance.GRADES}
+        out["ungraded"] = 0
+        for row in rows:
+            key = row["grade"] if row["grade"] in out else "ungraded"
+            out[key] += int(row["n"])
+        return out
+
+    def usefulness_histogram(self, team_id: str) -> dict:
+        """How many approved notes sit at each grade.
+
+        The answer to "is this graph worth anything", in five numbers.
+        """
+        rows = self.backend.query_all(
+            "SELECT usefulness_grade AS grade, COUNT(*) AS n "
+            "FROM memory_nodes WHERE team_id = ? AND status = 'approved' "
+            "GROUP BY usefulness_grade",
+            (team_id,),
+        )
+        out = {letter: 0 for _, letter, _ in governance.GRADES}
+        out["ungraded"] = 0
+        for row in rows:
+            key = row["grade"] if row["grade"] in out else "ungraded"
+            out[key] += int(row["n"])
+        return out
+
+    def review_many(self, team_id: str, node_ids, approve: bool,
+                     reviewed_by: str, reason: str = "") -> dict:
+        """Decide a batch in one statement.
+
+        A reviewer clearing forty obvious rejects should not pay forty
+        round trips, and forty separate decisions is also forty chances
+        to lose their place in the list.
+
+        Scoped to the team in the WHERE clause, not checked first and
+        updated after: a node id from another team simply matches
+        nothing, so a crafted batch cannot reach across teams even if
+        the handler above were wrong. Ids already reviewed are skipped
+        for the same reason - the clause requires 'pending' - so a
+        double-submit decides nothing twice.
+        """
+        ids = [str(i) for i in node_ids if i][:200]
+        if not ids:
+            return {"decided": 0, "ids": []}
+        status = "approved" if approve else "rejected"
+        placeholders = ",".join("?" for _ in ids)
+
+        # Which of these are actually still pending, read BEFORE the
+        # update. Counting rows in the target status afterwards looked
+        # equivalent and was not: it also counts ids that were already
+        # approved, so a double-submit reported deciding everything a
+        # second time. `decided` has to mean "what this call changed",
+        # or the undo offered next to it is undoing the wrong set.
+        targets = [r["id"] for r in self.backend.query_all(
+            f"SELECT id FROM memory_nodes WHERE team_id = ? "
+            f"AND status = 'pending' AND id IN ({placeholders})",
+            (team_id, *ids))]
+        if not targets:
+            return {"decided": 0, "ids": [], "status": status}
+
+        marks = ",".join("?" for _ in targets)
+        self.backend.execute(
+            f"UPDATE memory_nodes SET status = ?, reviewed_at = ?, "
+            f"reviewed_by = ?, reject_reason = ? "
+            f"WHERE team_id = ? AND status = 'pending' AND id IN ({marks})",
+            (status, now(), reviewed_by, reason, team_id, *targets),
+        )
+        return {"decided": len(targets), "ids": targets, "status": status}
+
+    def unreview(self, team_id: str, node_id: str) -> dict | None:
+        """Put a decided node back in the queue.
+
+        Undo, and the reason bulk actions are safe to offer at all. A
+        reviewer who approves forty things and then spots one that
+        should not have gone through needs a way back that is not a
+        database console.
+
+        Only reverses a decision - it never deletes, and it never
+        touches a node that was auto-approved by a rule, because that
+        would silently re-queue something a rule will approve again on
+        the next write.
+        """
+        node = self.get_memory(node_id)
+        if not node or node["team_id"] != team_id:
+            return None
+        if node["status"] == "pending":
+            return node
+        if node.get("auto_approved"):
+            raise ValueError(
+                "this was approved by an auto-approve rule, not by a person. "
+                "Delete or narrow the rule instead, or it will approve the "
+                "same thing again on the next write.")
+        self.backend.execute(
+            "UPDATE memory_nodes SET status = 'pending', reviewed_at = NULL, "
+            "reviewed_by = NULL, reject_reason = '' WHERE id = ?",
+            (node_id,),
+        )
+        return self.get_memory(node_id)
 
     def review(self, node_id: str, approve: bool, reviewed_by: str, reason: str = ""):
         status = "approved" if approve else "rejected"

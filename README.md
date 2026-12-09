@@ -1,4 +1,10 @@
+<img src="static/icon.svg" alt="" width="72" align="left" hspace="12">
+
 # AgentHive
+
+**A shared, reviewed memory graph for a team of coding agents.**
+
+<br clear="left">
 
 ![AgentHive](static/hero.svg)
 
@@ -739,6 +745,34 @@ poisoning what gets consolidated poisons every future retrieval. The
 approval gate is the defence, and a suggestion that applied itself would
 route around the one control that makes this system trustworthy.
 
+## How useful is a note, to an agent?
+
+Every note is graded A-E on what an *agent* would get out of it - not
+what a human reading the queue makes of it, but what the thing served
+it, alone, months later, with the conversation gone, could do. Five
+mechanical signals, no model:
+
+| Signal | Asks |
+|---|---|
+| Findable | Can retrieval match the title at all |
+| Actionable | Is there a command, path, setting, error string or number - or only a feeling about the system |
+| Self-contained | Does "as discussed above" point at anything once the conversation is gone |
+| Durable | Does it describe a fact or a moment ("currently", "still investigating") |
+| Corroborated | Has a later session confirmed or contradicted it |
+
+**A has to be earned.** A perfect note written today tops out in the low
+80s, which is a B; only a later session confirming it in practice
+carries it to an A. Nothing has been shown to work until it has worked
+for somebody other than its author.
+
+Unlike the title check, the grade never blocks a write. Retrieval either
+matches a title or it does not, so a bad title is refused; what an agent
+can do with a body is a judgement, and refusing a write over a missing
+backtick would lose real knowledge. It is recorded, shown in review with
+its reasons, orderable, and counted in
+`agenthive_approved_nodes_by_usefulness` - which is the shape of what
+the graph is actually worth.
+
 ## Reviewing pending memory
 
 Open `http://127.0.0.1:8790/ui` in a browser (or wherever you've deployed
@@ -755,6 +789,22 @@ admin.approve(node_id)
 # or
 admin.reject(node_id, reason="not ready, needs discussion")
 ```
+
+## Clearing a queue quickly
+
+A reviewer paying one round trip per decision is a reviewer who stops
+reviewing, and an unworked queue is how the graph goes stale.
+
+| | |
+|---|---|
+| **Order** | Best first (grade), what is waited on (triage), or oldest first. Best-first puts the obvious yeses at the top and the obvious noes at the bottom; the middle is the only part that needs reading |
+| **Filter** | By grade. The D and E pile is usually one bulk reject; the A and B pile is usually one bulk approve |
+| **Bulk** | `POST /teams/{id}/memory/review-batch` - one statement, team-scoped in its `WHERE` clause, already-decided ids skipped so a double-submit decides nothing twice |
+| **Undo** | `POST /teams/{id}/memory/{node_id}/undo` puts a decision back in the queue. This is what makes the bulk action safe to offer at all |
+| **Keyboard** | `j`/`k` move, `x` select, `a` approve, `r` reject, `u` undo |
+
+Undo refuses a node an auto-approve rule approved: re-queueing it would
+just be approved again on the next write. Narrow the rule instead.
 
 ## Automating the review gate
 

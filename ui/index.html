@@ -97,6 +97,29 @@
     border-color:var(--warn);color:var(--warn);
     background:color-mix(in srgb, var(--warn) 12%, transparent)
   }
+  /* The grade an agent would get out of this note. Colour-coded
+     because a reviewer scanning forty items reads colour before text. */
+  .grade{
+    display:inline-flex;align-items:center;justify-content:center;
+    width:22px;height:22px;border-radius:6px;font:700 12px/1 ui-monospace,
+    SFMono-Regular,Menlo,monospace;flex:none
+  }
+  .grade.a,.grade.b{background:color-mix(in srgb,var(--good) 20%,transparent);color:var(--good)}
+  .grade.c{background:color-mix(in srgb,var(--warn) 20%,transparent);color:var(--warn)}
+  .grade.d,.grade.e{background:color-mix(in srgb,var(--bad) 18%,transparent);color:var(--bad)}
+  .grade.none{background:var(--panel);color:var(--muted);font-weight:400}
+  .node .head{display:flex;gap:10px;align-items:flex-start}
+  .node .head input[type=checkbox]{margin-top:3px;width:16px;height:16px;flex:none;accent-color:var(--accent)}
+  .node .title{flex:1}
+  .why{color:var(--muted);font-size:12px;margin:6px 0 0;padding-left:2px}
+  .why li{margin:2px 0}
+  .toolbar{
+    display:flex;gap:8px;align-items:center;flex-wrap:wrap;
+    padding:10px 12px;margin-bottom:12px;background:var(--panel-2);
+    border:1px solid var(--border);border-radius:8px
+  }
+  .toolbar .spacer{flex:1}
+  .toolbar select{flex:none;min-width:0}
   .chip.wanted{
     border-color:var(--good);color:var(--good);
     background:color-mix(in srgb, var(--good) 12%, transparent)
@@ -169,6 +192,28 @@
     <div class="card">
       <h2>Pending memory <span class="pill" id="pendingCountHeading">0</span></h2>
       <p class="sub">Everything an agent wrote, waiting on a human. Approving is what puts a note in front of the whole team; rejecting costs nothing and is the normal outcome for most of them.</p>
+      <div class="toolbar" id="queueBar" style="display:none">
+        <label class="sub" style="display:flex;gap:6px;align-items:center">
+          <input type="checkbox" id="selectAll" onchange="toggleAll(this.checked)"
+                 style="width:16px;height:16px;accent-color:var(--accent)">
+          <span id="selCount">none selected</span>
+        </label>
+        <button class="good" id="bulkApprove" onclick="bulkReview(true)" disabled>Approve selected</button>
+        <button class="secondary" id="bulkReject" onclick="bulkReview(false)" disabled>Reject selected</button>
+        <span class="spacer"></span>
+        <select id="gradeFilter" onchange="renderPending()" aria-label="Filter by grade">
+          <option value="">All grades</option>
+          <option value="AB">A and B only</option>
+          <option value="C">C only</option>
+          <option value="DE">D and E only</option>
+        </select>
+        <select id="queueOrder" onchange="loadPending()" aria-label="Order">
+          <option value="usefulness">Best first</option>
+          <option value="triage">What is waited on</option>
+          <option value="created">Oldest first</option>
+        </select>
+      </div>
+      <div id="undoBar"></div>
       <div id="pendingList" class="empty">Nothing pending.</div>
     </div>
   </section>
@@ -362,29 +407,61 @@ async function refreshAll(){
   }
 }
 
+let pendingNodes = [];
+const selected_ids = new Set();
+let lastBatch = null;   // for undo
+
 async function loadPending(){
-  // The triaged endpoint orders the queue and flags what automation is
-  // not allowed to touch. Same nodes, same decisions left to the human -
-  // it only changes what you see first.
+  const order = (document.getElementById('queueOrder') || {}).value || 'usefulness';
   let data;
   try {
-    data = await api('/teams/' + conn.teamId + '/memory/pending?order=triage');
+    data = await api('/teams/' + conn.teamId + '/memory/pending?order=' + order);
   } catch(e){
     data = await api('/teams/' + conn.teamId + '/memory/pending');
   }
-  const nodes = data.pending || [];
-  setPendingCount(nodes.length);
+  pendingNodes = data.pending || [];
+  selected_ids.clear();
+  renderPending();
+}
 
+function gradeOf(n){
+  return (n.usefulness && n.usefulness.grade) || n.usefulness_grade || '';
+}
+
+function visibleNodes(){
+  const f = (document.getElementById('gradeFilter') || {}).value || '';
+  if (!f) return pendingNodes;
+  // Filtering by grade is the fastest way through a queue: the D and E
+  // pile is almost always a bulk reject, and the A/B pile is almost
+  // always a bulk approve. The middle is the only part worth reading.
+  return pendingNodes.filter(n => f.includes(gradeOf(n)));
+}
+
+function renderPending(){
+  setPendingCount(pendingNodes.length);
+  const bar = document.getElementById('queueBar');
   const box = document.getElementById('pendingList');
-  if (!nodes.length){
+  if (bar) bar.style.display = pendingNodes.length ? 'flex' : 'none';
+
+  if (!pendingNodes.length){
     box.className = '';
-    // An empty queue is the good outcome, so it says so rather than
-    // reading like something failed to load.
     box.innerHTML = `<div class="empty-state">
       <strong>Queue clear</strong>
       Nothing is waiting on a human. New notes land here when an agent
       logs one and no auto-approve rule covers it.
     </div>`;
+    updateSelectionUi();
+    return;
+  }
+
+  const nodes = visibleNodes();
+  if (!nodes.length){
+    box.className = '';
+    box.innerHTML = `<div class="empty-state">
+      <strong>Nothing at this grade</strong>
+      ${pendingNodes.length} note(s) are waiting at other grades.
+    </div>`;
+    updateSelectionUi();
     return;
   }
 
@@ -392,13 +469,21 @@ async function loadPending(){
   box.innerHTML = nodes.map((n, i) => {
     const tags = n.tags || [];
     const attention = n.needs_human === true;
-    // closes_gap means somebody searched for this and found nothing.
-    // It is the strongest reason to review a note today rather than
-    // Friday, so it leads.
     const closes = n.closes_gap === true;
+    const u = n.usefulness || {};
+    const g = gradeOf(n);
+    const reasons = (u.reasons || []).slice(0, 2);
     return `
-    <div class="node${attention ? ' attention' : ''}${closes && !attention ? ' wanted' : ''}" data-node="${n.id}" data-i="${i}">
-      <p class="title">${escapeHtml(n.title)}</p>
+    <div class="node${attention ? ' attention' : ''}${closes && !attention ? ' wanted' : ''}"
+         data-node="${n.id}" data-i="${i}">
+      <div class="head">
+        <input type="checkbox" onchange="toggleOne('${n.id}', this.checked)"
+               ${selected_ids.has(n.id) ? 'checked' : ''}
+               aria-label="Select ${escapeHtml(n.title)}">
+        <span class="grade ${g ? g.toLowerCase() : 'none'}"
+              title="${escapeHtml(u.meaning || 'Not graded')}">${g || '-'}</span>
+        <p class="title">${escapeHtml(n.title)}</p>
+      </div>
       <div class="meta">
         ${closes ? '<span class="chip wanted">someone searched for this</span>' : ''}
         ${attention ? '<span class="chip attention">needs a human</span>' : ''}
@@ -407,18 +492,93 @@ async function loadPending(){
         <span class="chip">${escapeHtml(String(n.created_at || ''))}</span>
       </div>
       <div class="body">${escapeHtml(n.body)}</div>
-      <div class="row">
+      ${reasons.length ? `<ul class="why">${reasons.map(r =>
+          `<li>${escapeHtml(r)}</li>`).join('')}</ul>` : ''}
+      <div class="row" style="margin-top:10px">
         <button class="good" onclick="approveNode('${n.id}')">Approve</button>
         <button class="secondary" onclick="rejectNode('${n.id}')">Reject</button>
       </div>
     </div>`;
   }).join('') + `
     <p class="shortcuts">
-      <kbd>j</kbd> / <kbd>k</kbd> move &nbsp; <kbd>a</kbd> approve &nbsp;
-      <kbd>r</kbd> reject &nbsp; &mdash; a queue you work through every day
-      should not need the mouse.
+      <kbd>j</kbd> / <kbd>k</kbd> move &nbsp; <kbd>x</kbd> select &nbsp;
+      <kbd>a</kbd> approve &nbsp; <kbd>r</kbd> reject &nbsp;
+      <kbd>u</kbd> undo &nbsp; &mdash; a queue you work every day should
+      not need the mouse.
     </p>`;
+  updateSelectionUi();
   selectNode(0);
+}
+
+// ---- selection and bulk ------------------------------------------------
+
+function toggleOne(id, on){
+  if (on) selected_ids.add(id); else selected_ids.delete(id);
+  updateSelectionUi();
+}
+
+function toggleAll(on){
+  // Only what is visible: ticking "all" while a grade filter is on must
+  // not quietly select the notes the filter is hiding.
+  visibleNodes().forEach(n => on ? selected_ids.add(n.id) : selected_ids.delete(n.id));
+  renderPending();
+}
+
+function updateSelectionUi(){
+  const n = selected_ids.size;
+  const label = document.getElementById('selCount');
+  if (label) label.textContent = n ? `${n} selected` : 'none selected';
+  ['bulkApprove','bulkReject'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.disabled = n === 0;
+  });
+  const all = document.getElementById('selectAll');
+  const vis = visibleNodes();
+  if (all) all.checked = vis.length > 0 && vis.every(x => selected_ids.has(x.id));
+}
+
+async function bulkReview(approve){
+  const ids = [...selected_ids];
+  if (!ids.length) return;
+  // Approving publishes to the whole team, so it is confirmed. Rejecting
+  // costs nothing and is undoable, so it is not - a confirm on the cheap
+  // action is the kind of friction that stops queues being worked.
+  if (approve && !confirm(
+        `Approve ${ids.length} note(s)? They become visible to every agent `
+        + `on the team. You can undo this.`)) return;
+  try {
+    const r = await api('/teams/' + conn.teamId + '/memory/review-batch',
+      {method:'POST', body: JSON.stringify({node_ids: ids, approve})});
+    lastBatch = r.ids || [];
+    showUndo(`${r.decided} note(s) ${approve ? 'approved' : 'rejected'}.`);
+    await loadPending();
+    loadMetrics();
+  } catch(e){ showStatus(e.message, 'err'); }
+}
+
+function showUndo(message){
+  const bar = document.getElementById('undoBar');
+  if (!bar) return;
+  if (!lastBatch || !lastBatch.length){ bar.innerHTML = ''; return; }
+  bar.innerHTML = `<div class="status ok" style="display:flex;gap:10px;align-items:center">
+    <span>${escapeHtml(message)}</span>
+    <button class="secondary" onclick="undoLast()">Undo</button></div>`;
+}
+
+async function undoLast(){
+  if (!lastBatch || !lastBatch.length) return;
+  const ids = lastBatch;
+  lastBatch = null;
+  let back = 0, refused = 0;
+  for (const id of ids){
+    try { await api('/teams/' + conn.teamId + '/memory/' + id + '/undo', {method:'POST', body:'{}'}); back++; }
+    catch(e){ refused++; }
+  }
+  document.getElementById('undoBar').innerHTML = '';
+  showStatus(`${back} note(s) back in the queue`
+    + (refused ? `; ${refused} could not be undone (auto-approved by a rule)` : ''),
+    refused ? 'err' : 'ok');
+  await loadPending();
 }
 
 // ---- working the queue from the keyboard -------------------------------
@@ -457,6 +617,13 @@ document.addEventListener('keydown', e => {
   else if (e.key === 'k'){ e.preventDefault(); selectNode(selected - 1); }
   else if (e.key === 'a' && id){ e.preventDefault(); approveNode(id); }
   else if (e.key === 'r' && id){ e.preventDefault(); rejectNode(id); }
+  else if (e.key === 'x' && id){
+    e.preventDefault();
+    toggleOne(id, !selected_ids.has(id));
+    const box = els[selected].querySelector('input[type=checkbox]');
+    if (box) box.checked = selected_ids.has(id);
+  }
+  else if (e.key === 'u'){ e.preventDefault(); undoLast(); }
 });
 
 async function approveNode(id){

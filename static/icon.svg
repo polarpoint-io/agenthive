@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="AgentHive">
+  <title>AgentHive</title>
+  <!--
+    Four cells of a comb; the top one reviewed.
+
+    The comb says hive without anyone being told, and the single solid
+    cell is the approval gate - most of what an agent writes stays
+    pending, and the reviewed one is the only thing that ever gets
+    served. Four rather than three so the block reads as a fragment of
+    a larger comb rather than as three rounded shapes, and so the
+    silhouette fills a square avatar.
+
+    Two colours, flat, no gradients. Works on light and dark without a
+    second version.
+  -->
+  <path d="M105.5 43.0 L65.6 66.0 L65.6 112.0 L105.5 135.0 L145.3 112.0 L145.3 66.0 Z" fill="#3fbf6f"/>
+  <path d="M195.5 43.0 L155.7 66.0 L155.7 112.0 L195.5 135.0 L235.4 112.0 L235.4 66.0 Z" fill="#1d2130"/>
+  <path d="M195.5 43.0 L155.7 66.0 L155.7 112.0 L195.5 135.0 L235.4 112.0 L235.4 66.0 Z" fill="none" stroke="#5b8def" stroke-width="13" stroke-linejoin="round"/>
+  <path d="M60.5 121.0 L20.6 144.0 L20.6 190.0 L60.5 213.0 L100.3 190.0 L100.3 144.0 Z" fill="#1d2130"/>
+  <path d="M60.5 121.0 L20.6 144.0 L20.6 190.0 L60.5 213.0 L100.3 190.0 L100.3 144.0 Z" fill="none" stroke="#5b8def" stroke-width="13" stroke-linejoin="round"/>
+  <path d="M150.5 121.0 L110.7 144.0 L110.7 190.0 L150.5 213.0 L190.4 190.0 L190.4 144.0 Z" fill="#1d2130"/>
+  <path d="M150.5 121.0 L110.7 144.0 L110.7 190.0 L150.5 213.0 L190.4 190.0 L190.4 144.0 Z" fill="none" stroke="#5b8def" stroke-width="13" stroke-linejoin="round"/>
+</svg>

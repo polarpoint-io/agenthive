@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="AgentHive">
+  <title>AgentHive</title>
+  <!--
+    The favicon cut. Four cells turn to mush below about 24px, so
+    two carry it: one reviewed, one still pending. Side by side
+    rather than stacked, because a wide pair fills a square box and
+    at this size filling the box is the whole game.
+  -->
+  <path d="M72.3 66.0 L18.6 97.0 L18.6 159.0 L72.3 190.0 L126.0 159.0 L126.0 97.0 Z" fill="#3fbf6f"/>
+  <path d="M183.7 66.0 L130.0 97.0 L130.0 159.0 L183.7 190.0 L237.4 159.0 L237.4 97.0 Z" fill="#1d2130"/>
+  <path d="M183.7 66.0 L130.0 97.0 L130.0 159.0 L183.7 190.0 L237.4 159.0 L237.4 97.0 Z" fill="none" stroke="#5b8def" stroke-width="19" stroke-linejoin="round"/>
+</svg>

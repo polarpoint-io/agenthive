@@ -190,6 +190,10 @@ ROUTES = [
     (re.compile(r"^/teams/(?P<team_id>[\w-]+)/memory/rejected$"), "GET", "list_rejected", "admin"),
     (re.compile(r"^/teams/(?P<team_id>[\w-]+)/memory/(?P<node_id>[\w-]+)/approve$"), "POST", "approve", "admin"),
     (re.compile(r"^/teams/(?P<team_id>[\w-]+)/memory/(?P<node_id>[\w-]+)/reject$"), "POST", "reject", "admin"),
+    # Clearing a queue one round trip at a time is most of why queues
+    # do not get cleared. Undo is what makes the batch safe to offer.
+    (re.compile(r"^/teams/(?P<team_id>[\w-]+)/memory/review-batch$"), "POST", "review_batch", "admin"),
+    (re.compile(r"^/teams/(?P<team_id>[\w-]+)/memory/(?P<node_id>[\w-]+)/undo$"), "POST", "undo_review", "admin"),
     (re.compile(r"^/teams/(?P<team_id>[\w-]+)/memory/retrieve$"), "GET", "retrieve_endpoint", "member"),
     (re.compile(r"^/teams/(?P<team_id>[\w-]+)/memory/fetch$"), "POST", "fetch_endpoint", "member"),
 
@@ -687,6 +691,15 @@ class Handler(BaseHTTPRequestHandler):
                   "instead of refusing.)")
         metrics.record_title_quality(quality)
 
+        # Graded, never gated. Retrieval either matches a title or it
+        # does not, so a bad title is refused above; what an agent can
+        # do with a body is a judgement, and refusing a write over a
+        # missing backtick would lose real knowledge. It is recorded,
+        # shown to the reviewer and orderable instead.
+        graded = governance.usefulness(body["title"], body["body"],
+                                        body.get("tags"))
+        metrics.record_usefulness(graded)
+
         clean_title, t_stripped = governance.strip_private(body["title"])
         clean_body, b_stripped = governance.strip_private(body["body"])
         stripped = t_stripped + b_stripped
@@ -750,9 +763,21 @@ class Handler(BaseHTTPRequestHandler):
         makes a reviewer faster; it does not touch the verdict, which is
         the part worth refusing to automate."""
         team_id = params["team_id"]
-        pending = STORE.list_pending(team_id)
-        if ((query.get("order") or [""])[0] or "").lower() != "triage":
+        order = ((query.get("order") or [""])[0] or "").lower()
+        pending = STORE.list_pending(
+            team_id, order="usefulness" if order == "usefulness" else "created")
+
+        # The live grade, not the stored one: corroboration moves after
+        # the write, and a contradicted note is the one a reviewer most
+        # needs flagged.
+        for node in pending:
+            node["usefulness"] = STORE.live_usefulness(node)
+
+        if order not in ("triage", "usefulness"):
             self._send(200, {"pending": pending})
+            return 200
+        if order == "usefulness":
+            self._send(200, {"pending": pending, "order": "usefulness"})
             return 200
 
         with tracing.TRACER.start_as_current_span("insights.triage") as span:
@@ -763,6 +788,57 @@ class Handler(BaseHTTPRequestHandler):
             span.set_attribute("agenthive.closes_gap_count", urgent)
         metrics.record_proposals("triage", urgent)
         self._send(200, {"pending": triaged, "closes_gap": urgent, "order": "triage"})
+        return 200
+
+    def h_review_batch(self, params, query, user):
+        """Approve or reject many nodes at once.
+
+        One statement, scoped to the team in its WHERE clause, so an id
+        belonging to somebody else's team matches nothing rather than
+        being checked and then trusted. Already-decided ids are skipped
+        rather than re-decided, which makes a double-submit harmless.
+
+        `decided` is what actually changed, not what was asked for - a
+        caller that sends fifty and gets forty back knows ten were
+        already gone.
+        """
+        body = self._body()
+        ids = body.get("node_ids") or []
+        if not isinstance(ids, list):
+            raise ValueError("node_ids must be a list")
+        if not ids:
+            raise ValueError("node_ids is required")
+        if len(ids) > 200:
+            raise ValueError("at most 200 nodes per batch")
+        if "approve" not in body:
+            raise ValueError("approve must be true or false")
+        approve = bool(body["approve"])
+        reason = str(body.get("reason") or "")[:500]
+
+        with tracing.TRACER.start_as_current_span("memory.review_batch") as span:
+            span.set_attribute("agenthive.requested", len(ids))
+            result = STORE.review_many(params["team_id"], ids, approve,
+                                        user["id"], reason)
+            span.set_attribute("agenthive.decided", result["decided"])
+        for _ in range(result["decided"]):
+            metrics.record_review(approved=approve)
+        CACHE.invalidate_team(params["team_id"])
+        self._send(200, result)
+        return 200
+
+    def h_undo_review(self, params, query, user):
+        """Put a decided node back in the queue.
+
+        The safety net under the batch above. Without a way back, a
+        reviewer who approves forty things and spots one mistake has no
+        option but a database console, and the rational response to
+        that is to stop using the batch.
+        """
+        node = STORE.unreview(params["team_id"], params["node_id"])
+        if node is None:
+            raise ValueError("memory node not found for this team")
+        CACHE.invalidate_team(params["team_id"])
+        self._send(200, {"node": node, "status": node["status"]})
         return 200
 
     def h_approve(self, params, query, user):

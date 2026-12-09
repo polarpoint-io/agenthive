@@ -261,3 +261,191 @@ def title_quality(title: str) -> dict:
 def title_unfindable(title: str) -> bool:
     """True when a title is bad enough to be worth refusing."""
     return not title_quality(title)["findable"]
+
+
+# ---------------------------------------------------------------------------
+# How useful is this note to an AGENT?
+#
+# Not to a human reading the review queue - to the thing that will be
+# served it, alone, in six weeks, with none of the conversation that
+# produced it. That is a different question, and the answer is mostly
+# mechanical:
+#
+#   findable       can retrieval match it at all (titles only)
+#   actionable     does the body contain something to act on, or only
+#                  something to feel - a command, a path, a setting, an
+#                  error string, a number
+#   self-contained does it still mean anything with the conversation
+#                  gone. "As discussed above" is the single most common
+#                  way a note becomes useless, and it is invisible at
+#                  write time because the context is still there
+#   durable        will it still be true next quarter
+#   corroborated   has anybody confirmed or contradicted it in practice
+#
+# No model, here or anywhere else in AgentHive. These are string tests
+# on one short note, which means the grade is free, deterministic, and
+# explainable - a reviewer can be told exactly why something scored
+# badly rather than being handed a number from a black box.
+#
+# This is advisory, not a gate. Unlike a title, which retrieval either
+# matches or does not, body quality is a judgement, and refusing a write
+# on a heuristic would lose real knowledge over a missing backtick.
+# ---------------------------------------------------------------------------
+
+#: Specifics an agent can actually do something with.
+_ACTIONABLE = (
+    re.compile(r"`[^`]+`"),                        # inline code
+    re.compile(r"^\s{4,}\S", re.MULTILINE),        # indented block
+    re.compile(r"\b[\w.-]+\.(py|ts|tsx|js|go|rs|yaml|yml|json|tf|sh|sql|toml|ini|conf)\b"),
+    re.compile(r"\b[A-Z][A-Z0-9_]{3,}\b"),         # ENV_VARS, CONSTANTS
+    re.compile(r"--[a-z][\w-]+"),                  # --flags
+    re.compile(r"\b[\w.]+\s*=\s*[\w./\-]+"),         # setting=value
+    re.compile(r"\b[a-z][a-z0-9_]*(\.[a-z0-9_]+){2,}\b"),  # dotted.config.keys
+    re.compile(r"\b\d+(\.\d+)?\s?(ms|s|m|h|kb|mb|gb|%|x)\b", re.IGNORECASE),
+    re.compile(r"\bhttps?://\S+"),
+    re.compile(r"\b\d+\.\d+\.\d+\b"),              # versions
+)
+
+#: References to context the agent will not have. A note is served
+#: alone; anything pointing "up" at a conversation points at nothing.
+_DANGLING = re.compile(
+    r"\b(as (discussed|mentioned|noted|above|below)|see above|see below|"
+    r"the above|the below|as agreed|per our|this (pr|mr|ticket|thread|chat|"
+    r"conversation|issue)\b|that (file|function|change)\b|earlier today|"
+    r"the attached|see the (ticket|thread|chat))",
+    re.IGNORECASE)
+
+#: Language that dates a note: it describes a moment, not a fact.
+_TRANSIENT = re.compile(
+    r"\b(currently|right now|at the moment|for now|temporar(y|ily)|"
+    r"today|yesterday|this (week|sprint|morning|afternoon)|"
+    r"still (investigating|broken|failing)|wip|work in progress|"
+    r"will (fix|investigate|look)|todo|tbd|pending investigation)\b",
+    re.IGNORECASE)
+
+#: Hedging with no payload. A note that is unsure about everything
+#: cannot be acted on, whatever it is unsure about.
+_HEDGE = re.compile(
+    r"\b(maybe|possibly|might be|could be|not sure|unclear|seems to|"
+    r"i think|probably|apparently|presumably)\b", re.IGNORECASE)
+
+#: Below this a body has no room to say anything an agent can use.
+USEFUL_MIN_BODY_CHARS = 60
+
+#: A is deliberately out of reach for a brand-new note. A perfect one
+#: written today tops out in the low 80s, and only corroboration - a
+#: later session saying it held up in practice - carries it to A. That
+#: is the honest shape: nothing has been shown to work until it has
+#: worked for somebody other than its author.
+GRADES = (
+    (85, "A", "Proven in practice - serve it without hesitation"),
+    (70, "B", "Well formed. Confirmation from a later session makes it an A"),
+    (55, "C", "Usable, but an agent may not get much from it"),
+    (35, "D", "Thin - likely to cost tokens and return nothing"),
+    (0, "E", "An agent served this would be no better off"),
+)
+
+
+def _grade_for(score: int) -> tuple:
+    for threshold, letter, meaning in GRADES:
+        if score >= threshold:
+            return letter, meaning
+    return "E", GRADES[-1][2]
+
+
+def usefulness(title: str, body: str, tags=None, confirmations: int = 0,
+               contradictions: int = 0) -> dict:
+    """Grade one note on how much use it would be to an agent.
+
+    Returns ``{"score", "grade", "meaning", "reasons", "signals"}``.
+    ``reasons`` are addressed to whoever wrote or is reviewing the note,
+    so each says what is missing rather than naming a rule.
+
+    ``confirmations`` and ``contradictions`` are optional: pass them to
+    get the live grade, leave them out for the write-time grade. A note
+    is never graded down for being new.
+    """
+    text = (body or "").strip()
+    tags = set(tags or [])
+    reasons = []
+    signals = {}
+
+    # --- findable: retrieval matches titles and nothing else ---
+    title_score = title_quality(title)["score"]
+    signals["findable"] = title_score
+    score = title_score * 0.30
+
+    if title_score < 80:
+        reasons.append(
+            "The title is weaker than the note deserves. Retrieval matches "
+            "titles only, so this is the whole chance of it ever being "
+            "served.")
+
+    # --- actionable ---
+    hits = sum(1 for pattern in _ACTIONABLE if pattern.search(text))
+    signals["actionable_signals"] = hits
+    score += min(hits, 2) / 2 * 25
+    if hits == 0:
+        reasons.append(
+            "Nothing here an agent can act on - no command, path, setting, "
+            "error string or number. A note that describes a feeling about "
+            "the system costs tokens and changes nothing.")
+
+    # --- self-contained ---
+    dangling = _DANGLING.findall(text)
+    signals["dangling_references"] = len(dangling)
+    if dangling:
+        score -= 20
+        reasons.append(
+            "It refers to context that will not be there. A note is served "
+            "on its own, months later, with the conversation gone - "
+            "'as discussed' and 'this PR' point at nothing by then.")
+    else:
+        score += 15
+
+    # --- durable ---
+    transient = _TRANSIENT.findall(text)
+    signals["transient_language"] = len(transient)
+    if transient:
+        score -= 15
+        reasons.append(
+            "This describes a moment rather than a fact. Anything true "
+            "only 'currently' will be quietly wrong later, and a wrong "
+            "note is worse than a missing one.")
+    else:
+        score += 10
+
+    hedges = len(_HEDGE.findall(text))
+    signals["hedges"] = hedges
+    if hedges >= 2 and hits == 0:
+        score -= 10
+        reasons.append(
+            "Hedged throughout with nothing concrete under it. Either "
+            "what was actually tried, or nothing.")
+
+    # --- enough to say anything ---
+    if len(text) < USEFUL_MIN_BODY_CHARS and "env-fact" not in tags:
+        score -= 15
+        reasons.append(
+            f"At {len(text)} characters there is not room to be useful. "
+            "What was the symptom, and what actually fixed it?")
+
+    # --- scope: a fact is served unasked, so it earns its own weight ---
+    if "env-fact" in tags:
+        score += 10
+
+    # --- corroboration, when asked for ---
+    signals["confirmations"] = confirmations
+    signals["contradictions"] = contradictions
+    if contradictions:
+        score -= 25 * min(contradictions, 2)
+        reasons.append(
+            f"Contradicted by {contradictions} later session(s). Until "
+            "somebody resolves that, serving this is actively misleading.")
+    elif confirmations:
+        score += min(confirmations, 3) * 5
+
+    score = max(0, min(100, round(score)))
+    letter, meaning = _grade_for(score)
+    return {"score": score, "grade": letter, "meaning": meaning,
+            "reasons": reasons, "signals": signals}

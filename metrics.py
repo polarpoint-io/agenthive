@@ -348,6 +348,22 @@ FACTS_PREFIX_CHANGED = Counter(
     "means the block is reshuffling rather than changing.",
     registry=REGISTRY,
 )
+USEFULNESS = Histogram(
+    "agenthive_usefulness_score",
+    "How much use each written note would be to an AGENT - not to a "
+    "human reading the queue, but to the thing that gets served it "
+    "alone, months later, with the conversation gone. Scored from the "
+    "title and body with no model. The distribution of this is the "
+    "closest thing to an answer to 'is this graph worth anything'.",
+    buckets=(20, 35, 45, 55, 65, 75, 85, 95, 100), registry=REGISTRY,
+)
+USEFULNESS_GRADE = Counter(
+    "agenthive_usefulness_grade_total",
+    "Written notes by grade. A rising share of D and E means the team "
+    "is filling the queue with things nothing can use, which costs "
+    "review time now and retrieval tokens later.",
+    ["grade"], registry=REGISTRY,
+)
 TITLE_QUALITY = Histogram(
     "agenthive_title_quality_score",
     "How findable each written title was, 0-100. Retrieval matches "
@@ -622,6 +638,15 @@ class DbStatsCollector:
             "Approved nodes a later session has contradicted and nobody has "
             "resolved. Unlike a pending node, these are being SERVED.",
         )
+        by_grade = GaugeMetricFamily(
+            "agenthive_approved_nodes_by_usefulness",
+            "Approved notes by how much use they would be to an agent "
+            "(A-E, or ungraded for rows written before grading existed). "
+            "This is the shape of the graph's actual worth: a thousand "
+            "nodes that are mostly D and E is a thousand nodes nothing "
+            "can use.",
+            labels=["grade"],
+        )
         db_up = GaugeMetricFamily(
             "agenthive_db_up", "1 when the storage backend answers, 0 when it does not"
         )
@@ -639,6 +664,8 @@ class DbStatsCollector:
                 oldest_pending.add_metric([], _STORE.global_oldest_pending_age_seconds())
                 aliases.add_metric([], _STORE.global_alias_count())
                 disputed.add_metric([], _STORE.global_disputed_count())
+                for grade, count in _STORE.global_usefulness_histogram().items():
+                    by_grade.add_metric([grade], count)
                 db_up.add_metric([], 1 if _STORE.healthcheck() else 0)
             except Exception:
                 # A metrics scrape must never 500 the process. db_up is
@@ -655,6 +682,7 @@ class DbStatsCollector:
         yield oldest_pending
         yield aliases
         yield disputed
+        yield by_grade
         yield db_up
 
 
@@ -851,3 +879,11 @@ def record_title_quality(quality: dict) -> None:
     TITLE_QUALITY.observe(quality.get("score", 0))
     if not quality.get("findable"):
         TITLES_REFUSED.inc()
+
+
+def record_usefulness(graded: dict) -> None:
+    """One note, graded for what an agent could do with it."""
+    USEFULNESS.observe(graded.get("score", 0))
+    grade = graded.get("grade")
+    if grade:
+        USEFULNESS_GRADE.labels(grade=grade).inc()
