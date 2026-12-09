@@ -179,11 +179,23 @@ $AGENTHIVE_URL/ui
 "Splitting the review UI into its own container" - same UI, different
 URL.)
 
-Enter the base URL, your team ID, and an **admin** token. You'll see a
-pending queue (title, body preview, agent/task if set) with Approve /
-Reject buttons, plus tabs for users, auto-approve rules, and the metrics
-summary (Step 8). Approve the node you just wrote - it's now visible to
-every teammate's `retrieve_context` calls, scoped to this team only.
+Enter the base URL, your team ID, and an **admin** token. You land on
+**Review** - the queue - with **Team** (users, auto-approve rules,
+metrics) and **Search** alongside it.
+
+Each queued item shows a **usefulness grade**, A to E: how much use the
+note would be to an *agent* served it alone, months later, with the
+conversation gone. Below the body are the two main reasons for the
+grade, so a bad one tells you what is wrong rather than just scoring
+it. Approve the node you just wrote - it's now visible to every
+teammate's `retrieve_context` calls, scoped to this team only.
+
+Once there is more than a handful waiting: tick several and use
+**Approve selected** / **Reject selected**, filter to a grade band (the
+D and E pile is usually one bulk reject), and reorder with **Best
+first**. `j`/`k` move, `x` selects, `a` approves, `r` rejects, `u`
+undoes the last bulk action. Undo is why the bulk buttons are safe to
+use.
 
 Scripting it instead: `admin.list_pending()` / `admin.approve(node_id)` -
 see README.md's "Reviewing pending memory".
@@ -198,6 +210,30 @@ curl -sX POST $AGENTHIVE_URL/teams/$TEAM_ID/auto-approve-rules \
   -H "X-API-Key: $ADMIN_TOKEN" -H 'Content-Type: application/json' \
   -d '{"match_tag": "ci-noise"}'
 ```
+
+Or in the UI: **Team → Auto-approve rules**.
+
+A rule can also require a **minimum usefulness grade**, on its own or
+alongside a tag or agent:
+
+```bash
+# postgres notes, but only the well-formed ones. Conditions are ANDed.
+curl -sX POST $AGENTHIVE_URL/teams/$TEAM_ID/auto-approve-rules \
+  -H "X-API-Key: $ADMIN_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"match_tag": "postgres", "min_grade": "B"}'
+```
+
+Start narrow. A grade-only rule approves everything that clears the
+bar, and the grade is a heuristic read of the title and body - it tells
+you whether an agent *could use* a note, not whether the note is
+*true*. Pair it with a tag or an agent you already trust first, and
+widen once you have watched what it lets through.
+
+Grade A is refused: it needs corroboration from a later session, which
+a note being written cannot have, so the rule would never fire.
+
+Reserved tags (`security_alert`, `sensitive`) reach a human whatever
+the grade - that check runs before any rule is consulted.
 
 Every auto-approved node still carries an audit trail (`auto_approved`,
 `rule_id`) - it skipped the queue, not the record of *why*.
@@ -222,11 +258,32 @@ curl -H "X-API-Key: $ADMIN_TOKEN" $AGENTHIVE_URL/teams/$TEAM_ID/metrics/summary
 ```
 
 Import `observability/grafana-dashboard.json` into Grafana for the
-graphed version - tokens avoided, cache hit rate, cross-teammate reuse,
-graph growth. Read `observability/README.md` first: it's explicit about
-what "tokens avoided" does and doesn't mean (this service never calls an
-LLM, so it's "not sent because retrieval was scoped," not a real billing
-number).
+graphed version - spend, the session preamble's real cost, unused tool
+definitions, efficiency ratios, tokens avoided, reuse, graph growth.
+It has a **Team** variable at the top: every per-team series carries a
+`team` label, so one dashboard serves every team.
+
+Read `observability/README.md` first: it is explicit about what each
+number does and does not mean. In particular "tokens avoided" is "not
+sent because retrieval was scoped", not a billing figure - this service
+never calls an LLM. The figures that *are* money-shaped come from a
+different place, below.
+
+**Measured spend (what it actually cost):**
+
+The plugin reads the transcript your harness already writes and reports
+the counts, so these are the only numbers in the system AgentHive did
+not generate about itself:
+
+```bash
+agenthive usage --dry-run    # see what it would send
+agenthive usage              # send it
+curl -H "X-API-Key: $ADMIN_TOKEN" $AGENTHIVE_URL/teams/$TEAM_ID/usage
+```
+
+Sessions where AgentHive was involved and sessions where it was not
+come back as separate arms. That comparison is the honest answer to
+"is this worth running", and it is allowed to come out against us.
 
 **Tracing (one call's actual journey):**
 

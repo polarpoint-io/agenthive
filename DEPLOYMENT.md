@@ -134,6 +134,84 @@ what happens transparently if Redis becomes unreachable (both
 implementations degrade to "allow"/"miss" rather than fail the request -
 see `auth.py` / `cache.py`).
 
+## Environment variables
+
+Every setting, with its default. All of them have a working default, so
+`python3 server.py` runs with none of this set.
+
+### Storage and serving
+
+| Variable | Default | What it does |
+|---|---|---|
+| `AGENTHIVE_HOST` | `127.0.0.1` | Bind address |
+| `AGENTHIVE_PORT` | `8790` | Bind port |
+| `DATABASE_URL` | *(unset)* | `postgres://...` to use Postgres; otherwise SQLite |
+| `AGENTHIVE_DB_PATH` | `agenthive.db` | SQLite file, when `DATABASE_URL` is unset |
+| `REDIS_URL` | *(unset)* | Shares the cache and rate limiter across replicas |
+| `AGENTHIVE_UI_URL` | *(unset)* | Where the review UI lives, if served separately |
+| `AGENTHIVE_CORS_ORIGIN` | *(unset)* | Origin allowed to call the API from a browser |
+| `AGENTHIVE_TLS_CERT_FILE` | *(unset)* | Native TLS, both required together |
+| `AGENTHIVE_TLS_KEY_FILE` | *(unset)* | |
+
+### The review gate
+
+| Variable | Default | What it does |
+|---|---|---|
+| `AGENTHIVE_REJECT_UNFINDABLE_TITLES` | `true` | Refuse a write whose title retrieval could never match. On by default because the failure it prevents is silent: the note is stored and then simply never served. `false` warns instead |
+| `AGENTHIVE_AUTO_REJECT_DUPLICATES` | `true` | Reject a write identical to an approved node |
+| `AGENTHIVE_AUTO_REJECT_BODY_UNDER` | `0` | Reject bodies shorter than this many characters. `0` is off |
+
+Grade-based auto-approval is **not** an environment variable - it is a
+per-team rule an admin creates, so one team can loosen the gate without
+loosening it for everybody. See the README.
+
+### Cost and pricing
+
+| Variable | Default | What it does |
+|---|---|---|
+| `AGENTHIVE_PRICE_SCALE` | `1.0` | What this team pays relative to public list price, for a negotiated rate. `0.7` means 30% off. Clamped to 0-1 |
+
+### Retrieval
+
+| Variable | Default | What it does |
+|---|---|---|
+| `AGENTHIVE_AUTO_INDEX_OVER` | `800` | Switch to index mode when the full neighbourhood exceeds this. `0` disables |
+| `AGENTHIVE_HOLDOUT_PERCENT` | `0` | Serve this percentage of retrievals nothing, to measure what memory is worth. Off by default |
+| `AGENTHIVE_CACHE_ENABLED` | `true` | AgentHive's own retrieval response cache |
+| `AGENTHIVE_CACHE_TTL_SECONDS` | `300` | |
+
+### Metrics and tracing
+
+| Variable | Default | What it does |
+|---|---|---|
+| `AGENTHIVE_METRICS_ENABLED` | `true` | Serve `GET /metrics` |
+| `AGENTHIVE_METRICS_TEAM_LABEL` | `true` | Put a `team` label on per-team series. `false` collapses them to `team="all"` |
+| `AGENTHIVE_METRICS_MAX_TEAMS` | `200` | Distinct team labels before the rest pool into `other`. Each team is roughly 50 series, so this is the cardinality ceiling |
+| `AGENTHIVE_TRACING_CONSOLE` | `false` | Print spans to stdout |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | *(unset)* | Enables OTLP export |
+| `AGENTHIVE_TRACE_SAMPLE_RATIO` | `1.0` | |
+
+### Auth, limits and logging
+
+| Variable | Default | What it does |
+|---|---|---|
+| `AGENTHIVE_TOKEN_TTL_SECONDS` | `0` | Expire personal tokens after this long. `0` never expires |
+| `AGENTHIVE_RATE_LIMIT_ENABLED` | `true` | |
+| `AGENTHIVE_RATE_LIMIT_PER_MINUTE` | `120` | |
+| `AGENTHIVE_RATE_LIMIT_WINDOW_SECONDS` | `60` | |
+| `AGENTHIVE_LOG_JSON` | `true` | Structured logs |
+| `AGENTHIVE_LOG_LEVEL` | `INFO` | |
+
+### Azure AD sign-in (review UI, humans only)
+
+| Variable | Default | What it does |
+|---|---|---|
+| `AGENTHIVE_AZURE_TENANT_ID` | *(unset)* | All four are needed; sign-in is off unless they are set |
+| `AGENTHIVE_AZURE_CLIENT_ID` | *(unset)* | |
+| `AGENTHIVE_AZURE_CLIENT_SECRET` | *(unset)* | |
+| `AGENTHIVE_AZURE_REDIRECT_URI` | *(unset)* | |
+| `AGENTHIVE_AZURE_SESSION_TTL_SECONDS` | `3600` | |
+
 ## Metrics
 
 `GET /metrics` (Prometheus exposition format) is on by default. See

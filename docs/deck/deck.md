@@ -276,6 +276,47 @@ directions — auto-approving one hides it, auto-rejecting one discards it.
 
 ---
 
+# Is this note worth anything?
+
+Not to you, reading the queue. To the agent served it **alone**, months
+later, with the conversation gone.
+
+| | |
+|---|---|
+| **Findable** | retrieval matches titles and nothing else |
+| **Actionable** | a command, a path, a setting — or a feeling about the system |
+| **Self-contained** | "as discussed above" points at nothing by then |
+| **Durable** | a fact, or a moment |
+| **Corroborated** | did it hold up for somebody else |
+
+Graded A–E at write time. No model — five string tests on one short
+note, so it is free, deterministic, and explainable.
+
+**A has to be earned.** A perfect note written today is a B. Only a
+later session confirming it carries it to A.
+
+---
+
+# The grade opens the gate, carefully
+
+An auto-approve rule can require a minimum grade — alone, or with a tag
+or an agent.
+
+Three bounds, because this loosens the only guarantee we make:
+
+- **Reserved tags win.** Checked before any rule. No grade publishes a
+  `security_alert` unreviewed.
+- **Conditions are ANDed.** Adding a grade *narrows* a rule. The safe
+  direction to be wrong in.
+- **Grade A is refused.** It needs corroboration a new note cannot
+  have, so the rule would never fire — and a silently dead rule is
+  worse than none.
+
+The grade says an agent **could use** this note. It does not say the
+note is **true**. Turning this on trades review for speed, knowingly.
+
+---
+
 # Proving it, including when it fails
 
 | Metric | Answers |

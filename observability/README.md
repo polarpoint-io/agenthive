@@ -211,7 +211,7 @@ trip and buying nothing - agents are fetching everything they index, and
 they should go back to `retrieve_context`. That is a real possible
 outcome and the dashboard should be able to say so.
 
-| `agenthive_auto_index_total` | Retrievals the **server** switched to index mode because the full neighborhood was over `AGENTHIVE_AUTO_INDEX_OVER_TOKENS`. Opt-in disclosure was never chosen by agents in practice, so the decision moved server-side; this counter is how you see it happening. |
+| `agenthive_auto_index_total` | Retrievals the **server** switched to index mode because the full neighborhood was over `AGENTHIVE_AUTO_INDEX_OVER`. Opt-in disclosure was never chosen by agents in practice, so the decision moved server-side; this counter is how you see it happening. |
 
 ## Environment facts
 

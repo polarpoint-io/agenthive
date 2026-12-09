@@ -48,6 +48,9 @@ by a successful Azure AD sign-in - see oidc.py>  (see auth.py):
   POST /teams/{team_id}/memory/{id}/reject   [admin]
   POST /teams/{team_id}/auto-reject-rules    [admin]    the half of the gate safe to automate
   GET  /teams/{team_id}/memory/pending?order=triage [admin] queue ordered by what waits on it
+  GET  /teams/{team_id}/memory/pending?order=usefulness [member] best-graded first
+  POST /teams/{team_id}/memory/review-batch  [admin]   decide many at once
+  POST /teams/{team_id}/memory/{id}/undo     [admin]   put a decision back in the queue
   GET  /teams/{team_id}/gaps                 [member]   what the team keeps failing to find
   GET  /teams/{team_id}/suggestions/links    [admin]    edges the graph is missing
   GET  /teams/{team_id}/suggestions/tiers    [admin]    promote/demote by actual use
@@ -55,6 +58,12 @@ by a successful Azure AD sign-in - see oidc.py>  (see auth.py):
   POST /teams/{team_id}/tiers/apply          [admin]    apply a tier proposal (the only write here)
   GET  /teams/{team_id}/memory/retrieve      [member]   retrieve_context read path
   POST /teams/{team_id}/memory/fetch         [member]   bodies for ids from an index retrieval
+
+  POST /teams/{team_id}/usage                [member]   measured usage, read from
+                                                        the harness's own traces
+  GET  /teams/{team_id}/usage                [member]   totals by arm, day, model
+  GET  /teams/{team_id}/cost-norms           [member]   median cost per kind of work
+  GET  /teams/{team_id}/model-fit            [member]   outcome by model + right-sizing
 
   POST   /teams/{team_id}/auto-approve-rules      [admin]
   GET    /teams/{team_id}/auto-approve-rules      [admin]

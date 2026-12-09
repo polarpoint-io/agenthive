@@ -34,12 +34,14 @@ the concept/reference doc; that one is the "do this, in this order" doc.
 [Setting up a team](#setting-up-a-team) ·
 [What a session calls](#what-an-agent-session-actually-calls) ·
 [Cursor / Claude Code via MCP](#hooking-up-cursor--claude-code-via-mcp) ·
+[The review UI](#the-review-ui) ·
 [Splitting out the review UI](#splitting-the-review-ui-into-its-own-container)
 
 **Evidence**
 [Does any of this help?](#does-any-of-this-help) ·
 [The holdout](#correlation-until-you-run-a-holdout) ·
 [Measured usage](#measured-usage-numbers-agenthive-did-not-produce-about-itself) ·
+[Per-team metrics](#per-team-metrics) ·
 [Metrics](#metrics-does-this-actually-reduce-token-usage-and-get-reused) ·
 [Tracing](#tracing-what-actually-happened-for-this-call)
 
@@ -52,6 +54,8 @@ the concept/reference doc; that one is the "do this, in this order" doc.
 
 **Review**
 [Reviewing pending memory](#reviewing-pending-memory) ·
+[Clearing a queue quickly](#clearing-a-queue-quickly) ·
+[Usefulness grade](#how-useful-is-a-note-to-an-agent) ·
 [Automating the gate](#automating-the-review-gate) ·
 [Auto-approve rules](#auto-approve-rules-admin-only) ·
 [Managing users](#managing-users) ·
@@ -60,6 +64,8 @@ the concept/reference doc; that one is the "do this, in this order" doc.
 **Reference**
 [Testing](#testing) ·
 [Not here yet](#whats-deliberately-not-here-yet) ·
+[API reference](#api-reference) ·
+[Design system](DESIGN.md) ·
 [Files](#files)
 
 
@@ -986,6 +992,26 @@ user, with a session that expires automatically
 (`AGENTHIVE_AZURE_SESSION_TTL_SECONDS`, default 1 hour) rather than
 living forever like an agent's token.
 
+## The review UI
+
+Four views behind a hash route, not one long scroll:
+
+| Route | For |
+|---|---|
+| `#/signin` | Connecting. Credentials stay in the browser |
+| `#/review` | The queue. The default landing view, because it is the only daily job here |
+| `#/team` | Users, auto-approve rules, metrics. Admin, occasional |
+| `#/search` | Try a retrieval and see what an agent would be served |
+
+The queue was previously below two cards of configuration, which is
+where it went to be ignored. Working it is keyboard-first: `j`/`k`
+move, `x` selects, `a` approves, `r` rejects, `u` undoes the last bulk
+action. Each item shows its usefulness grade and the two best reasons
+for it, so a reviewer is never handed a number with no explanation.
+
+`DESIGN.md` has the tokens and component rules, including why the
+approve button is filled and reject is quiet.
+
 ## Splitting the review UI into its own container
 
 By default `GET /ui` on this same server is the whole story - nothing
@@ -1148,6 +1174,68 @@ window - see `DEPLOYMENT.md`'s "Known limitations". TLS, multi-node
 rate-limit/cache sharing, token expiry, and trace sampling were all
 flagged as gaps at some point and are closed now - see `ADR.md`.
 
+## API reference
+
+Every path is prefixed `/teams/{team_id}`. `member` can read and write
+memory; `admin` additionally rules on it, manages people and reads
+anything that would let one team see another's shape.
+
+### Memory
+
+| | Path | Role | |
+|---|---|---|---|
+| POST | `/memory` | member | Write a note. Starts `pending` unless a rule says otherwise |
+| GET | `/memory/retrieve` | member | Bounded neighbourhood around an anchor |
+| POST | `/memory/fetch` | member | Bodies for ids from an index retrieval |
+| GET | `/memory/pending` | member | The queue. `?order=triage` or `?order=usefulness` |
+| POST | `/memory/{id}/approve` | admin | |
+| POST | `/memory/{id}/reject` | admin | |
+| POST | `/memory/review-batch` | admin | Decide up to 200 at once |
+| POST | `/memory/{id}/undo` | admin | Put a decision back in the queue |
+| POST | `/memory/{id}/feedback` | member | `confirmed` or `contradicted`, from a session that used it |
+
+### Evidence
+
+| | Path | Role | |
+|---|---|---|---|
+| POST | `/usage` | member | Measured session usage from the plugin's trace reader |
+| GET | `/usage` | member | Totals by arm, day and model |
+| GET | `/evidence` | member | Outcomes, holdout, survival |
+| GET | `/cost-norms` | member | Median cost and turns per kind of work |
+| GET | `/model-fit` | member | Outcome by model, plus right-sizing proposals |
+| GET | `/sessions/unverified` | member | Sessions whose committed work has not been checked yet |
+| POST | `/sessions/{id}/verify` | member | Report whether that work survived |
+| GET | `/metrics/summary` | admin | This team's snapshot |
+
+### What the graph proposes about itself
+
+Read-only. `/tiers/apply` is the single write, and an admin triggers it.
+
+| | Path | Role | |
+|---|---|---|---|
+| GET | `/gaps` | member | Anchors the team keeps missing |
+| GET | `/facts` | member | `env-fact` notes, for session-start injection |
+| GET | `/suggestions/links` | admin | Edges the graph is missing |
+| GET | `/suggestions/tiers` | admin | Promote/demote by observed use |
+| GET | `/suggestions/rules` | admin | Auto-approve rules the gate's own history justifies |
+| GET | `/suggestions/aliases` | admin | Phrasings worth mapping to a node |
+| GET | `/disputed` | admin | Approved notes somebody contradicted |
+| GET | `/tool-pruning` | member | Tools the team loads and never calls |
+| POST | `/tiers/apply` | admin | Apply a tier proposal |
+
+### Administration
+
+| | Path | Role | |
+|---|---|---|---|
+| POST/GET/DELETE | `/auto-approve-rules` | admin | Skip the queue. `match_tag`, `match_agent_id`, `min_grade`, ANDed |
+| POST/GET/DELETE | `/auto-reject-rules` | admin | The half of the gate safe to automate |
+| POST/GET | `/aliases` | admin | Map a phrasing to a node |
+| POST/GET | `/users` | admin | |
+| POST/GET | `/agents`, `/tasks` | member | Identities sessions can be attributed to |
+| POST | `/tool-usage` | member | What a session loaded vs. called |
+
+Unscoped: `GET /healthz`, `GET /metrics`, `GET /ui`.
+
 ## Files
 
 - `config.py` - environment-driven settings (storage, auth, rate limits, cache, TLS, logging, metrics)
@@ -1163,6 +1251,8 @@ flagged as gaps at some point and are closed now - see `ADR.md`.
 - `insights.py` - everything the graph concludes about its own use: gap ranking, alias candidates, link suggestion, tier proposals, staleness, rule mining, review triage, holdout comparison, and tool pruning. Proposals only; nothing here applies itself
 - `server.py` - the HTTP API (stdlib `http.server`) + structured logging + health checks + TLS + tracing
 - `client.py` - what an agent session (or an admin script) actually calls; propagates trace context
+- `DESIGN.md` - the design system: colour/type/spacing tokens with their measured contrast ratios, components with their states, and brand-mark rules
+- `static/icon.svg`, `static/icon-small.svg` - the project mark, and the cut for favicon sizes
 - `ui/index.html` - the review UI, served at `GET /ui` by default, or standalone via `ui/Dockerfile` (approve/reject, users, auto-approve rules, metrics)
 - `ui/Dockerfile`, `ui/nginx.conf` - the standalone review-UI container - see "Splitting the review UI into its own container"
 - `tests/` - pytest suite (unit + end-to-end against a real running server, incl. Redis, TLS, and tracing)
