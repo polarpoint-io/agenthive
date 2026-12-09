@@ -26,10 +26,13 @@ def test_metrics_reflect_a_write_and_a_review(live_server, client_lib):
     node = c.log_session(title="Redis eviction policy", body="body")
     c.approve(node["id"])
 
-    with urllib.request.urlopen(live_server + "/metrics") as resp:
-        body = resp.read().decode("utf-8")
-    assert 'agenthive_memory_writes_total{status="pending"} 1.0' in body
-    assert 'agenthive_memory_reviews_total{decision="approved"} 1.0' in body
+    # Asserted as a value rather than a literal line: every per-team
+    # series carries a `team` label now, so the exact text of a line is
+    # not a stable thing to pin.
+    assert _prom_counter(live_server, "agenthive_memory_writes_total",
+                         '{status="pending"}') == 1.0
+    assert _prom_counter(live_server, "agenthive_memory_reviews_total",
+                         '{decision="approved"}') == 1.0
 
 
 def test_second_identical_retrieval_is_a_cache_hit(live_server, client_lib):
@@ -56,9 +59,8 @@ def test_cache_hit_from_a_different_user_counts_as_cross_user(live_server, clien
     member_c = client_lib.TeamMemoryClient(live_server, member["token"], team["id"])
     member_c.retrieve_context("Shared Note")  # hit, but a DIFFERENT user
 
-    with urllib.request.urlopen(live_server + "/metrics") as resp:
-        body = resp.read().decode("utf-8")
-    assert "agenthive_cross_user_cache_hits_total 1.0" in body
+    assert _prom_counter(
+        live_server, "agenthive_cross_user_cache_hits_total") == 1.0
 
 
 def test_writing_new_memory_invalidates_the_cache(live_server, client_lib):
@@ -97,14 +99,31 @@ def test_team_metrics_summary_tracks_reuse(live_server, client_lib):
     assert top["distinct_users"] == 2
 
 
-def _prom_counter(live_server, name):
+def _prom_counter(live_server, name, labels=""):
+    """Sum a counter across every series matching `labels`.
+
+    Series carry a `team` label now, so matching a bare line prefix
+    finds nothing. This is what sum() means in PromQL.
+    """
+    import re
+
     with urllib.request.urlopen(live_server + "/metrics") as resp:
-        body = resp.read().decode("utf-8")
-    prefix = name + " "
-    for line in body.splitlines():
-        if line.startswith(prefix):
-            return float(line.split()[-1])
-    return 0.0
+        text = resp.read().decode("utf-8")
+    want = dict(re.findall(r'(\w+)="([^"]*)"', labels))
+    total = 0.0
+    for line in text.splitlines():
+        if line.startswith("#") or not line.startswith(name):
+            continue
+        rest = line[len(name):]
+        if rest.startswith(" "):
+            got = {}
+        elif rest.startswith("{"):
+            got = dict(re.findall(r'(\w+)="([^"]*)"', rest.split("}")[0]))
+        else:
+            continue
+        if all(got.get(k) == v for k, v in want.items()):
+            total += float(line.rsplit(" ", 1)[1])
+    return total
 
 
 def test_empty_retrieval_does_not_count_as_tokens_avoided(live_server, client_lib):

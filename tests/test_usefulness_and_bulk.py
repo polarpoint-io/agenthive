@@ -199,3 +199,86 @@ def test_the_queue_carries_the_live_grade(live_server, client_lib):
     (node,) = c.list_pending()["pending"]
     assert node["usefulness"]["grade"]
     assert "reasons" in node["usefulness"]
+
+
+# ---- grade-based auto-approval -----------------------------------------
+
+THIN_BODY = "As discussed above, we changed it. See the ticket for the rest."
+
+
+def test_a_grade_rule_approves_a_good_note_without_review(live_server, client_lib):
+    c, _, _ = _team(client_lib, live_server)
+    c.create_auto_approve_rule(min_grade="B")
+
+    node = c.log_session(title="Kafka consumer rebalance storm", body=GOOD_BODY)
+    assert node["status"] == "approved"
+    assert node["auto_approved"] == 1
+
+
+def test_a_grade_rule_leaves_a_thin_note_in_the_queue(live_server, client_lib):
+    """The whole point: the bar is what decides, not the fact of a rule."""
+    c, _, _ = _team(client_lib, live_server)
+    c.create_auto_approve_rule(min_grade="B")
+
+    node = c.log_session(title="Redis eviction policy under pressure",
+                         body=THIN_BODY)
+    assert node["status"] == "pending"
+
+
+def test_no_grade_is_high_enough_for_a_reserved_tag(live_server, client_lib):
+    """A security_alert reaches a human whatever it scores.
+
+    Auto-approving one hides it; the reserved-tag check runs before any
+    rule is consulted, and this pins that ordering.
+    """
+    c, _, _ = _team(client_lib, live_server)
+    c.create_auto_approve_rule(min_grade="D")   # approve almost anything
+
+    node = c.log_session(title="Rotated the Stripe webhook signing secret",
+                         body=GOOD_BODY, tags=["security_alert"])
+    assert node["status"] == "pending"
+
+
+def test_grade_a_is_refused_because_the_rule_could_never_fire(live_server, client_lib):
+    """A needs corroboration a brand-new note cannot have.
+
+    Accepting it would create a rule that silently never fires while
+    somebody believes the queue is being drained.
+    """
+    c, _, _ = _team(client_lib, live_server)
+    with pytest.raises(RuntimeError, match="400"):
+        c.create_auto_approve_rule(min_grade="A")
+
+
+def test_an_unknown_grade_is_refused(live_server, client_lib):
+    c, _, _ = _team(client_lib, live_server)
+    with pytest.raises(RuntimeError, match="400"):
+        c.create_auto_approve_rule(min_grade="Z")
+
+
+def test_a_rule_with_a_tag_and_a_grade_needs_both(live_server, client_lib):
+    """Conditions are ANDed. Adding one must narrow a rule, not widen it."""
+    c, _, _ = _team(client_lib, live_server)
+    c.create_auto_approve_rule(match_tag="postgres", min_grade="B")
+
+    right_tag_thin = c.log_session(title="Redis eviction policy under pressure",
+                                   body=THIN_BODY, tags=["postgres"])
+    assert right_tag_thin["status"] == "pending"
+
+    good_wrong_tag = c.log_session(title="Kafka consumer rebalance storm",
+                                   body=GOOD_BODY, tags=["kafka"])
+    assert good_wrong_tag["status"] == "pending"
+
+    both = c.log_session(title="Pgbouncer pool exhaustion on deploy",
+                         body=GOOD_BODY, tags=["postgres"])
+    assert both["status"] == "approved"
+
+
+def test_a_tag_only_rule_still_works_unchanged(live_server, client_lib):
+    """Existing rules have no min_grade and must behave as they did."""
+    c, _, _ = _team(client_lib, live_server)
+    c.create_auto_approve_rule(match_tag="safe")
+
+    node = c.log_session(title="Redis eviction policy under pressure",
+                         body=THIN_BODY, tags=["safe"])
+    assert node["status"] == "approved"

@@ -516,3 +516,24 @@ So `propose_right_sizing` requires the same kind of work, reported
 outcomes on both sides, a success rate within 95% of the dearer model's,
 and a saving over 30%; and it emits a sentence a human can read, not a
 switch anything flips.
+
+
+## A grade can open the gate, but a reserved tag can always close it
+
+Grade-based auto-approval lets a team skip review for notes the scorer
+rates well. It is a real loosening of the one guarantee this system
+makes, so it is bounded in three ways.
+
+Reserved tags are checked **before** any rule is consulted, so no grade
+is high enough to publish a `security_alert` unreviewed. Conditions on
+a rule are ANDed rather than ORed, so adding a grade to an existing tag
+rule narrows it - the reading somebody writing the rule expects, and
+the safe direction to be wrong in. And grade A is refused outright,
+because A requires corroboration a note being written cannot have: the
+rule would never fire, and a silently dead rule is worse than none
+while somebody believes the queue is draining.
+
+The honest caveat is in the README rather than hidden here: the grade
+is heuristic, computed from the title and body. It measures whether an
+agent could *use* a note, not whether the note is *true*. A team
+turning this on is trading review for speed knowingly.

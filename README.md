@@ -563,6 +563,21 @@ increase(agenthive_cost_avoided_usd_total[24h])
 
 That is the saving, in money. It is allowed to come out negative.
 
+## Per-team metrics
+
+Every per-team series on `GET /metrics` carries a `team` label, and the
+Grafana dashboard has a **Team** variable that filters the lot. Infra
+metrics (HTTP, auth failures, `db_up`) stay global.
+
+The label is capped at `AGENTHIVE_METRICS_MAX_TEAMS` (default 200);
+beyond that, further teams pool into `other` so cardinality cannot grow
+without bound. `AGENTHIVE_METRICS_TEAM_LABEL=false` turns it off and
+collapses every series to `team="all"`.
+
+Note on upgrading: `agenthive_tokens_served_total` now returns one
+series per team, so bare queries need a `sum()` or a `{team=~...}`
+matcher. See `observability/README.md`.
+
 ## Measured usage: numbers AgentHive did not produce about itself
 
 Every other figure here is AgentHive reporting on its own behaviour
@@ -890,17 +905,38 @@ plus triage. Those are different problems.
 
 ## Auto-approve rules (admin only)
 
-```python
-admin.create_auto_approve_rule(match_tag="ci-noise")
-# or: admin.create_auto_approve_rule(match_agent_id=agent["id"])
+A rule skips the review queue. It can match on a tag, an agent, a
+minimum usefulness grade, or any combination - **conditions are ANDed**,
+so adding one narrows a rule rather than widening it.
 
-admin.list_auto_approve_rules()
-admin.delete_auto_approve_rule(rule_id)
+```python
+# everything this agent writes
+admin.create_auto_approve_rule(match_agent_id=agent["id"])
+
+# anything the grader rates B or better, whoever wrote it
+admin.create_auto_approve_rule(min_grade="B")
+
+# both: postgres notes, but only the well-formed ones
+admin.create_auto_approve_rule(match_tag="postgres", min_grade="B")
 ```
 
-Any memory node written afterwards whose tags include `ci-noise` (or
-whose `agent_id` matches) is approved immediately - it never enters the
-pending queue.
+**Reserved tags still reach a human.** `security_alert` and `sensitive`
+are checked before any rule is consulted, so no grade is high enough to
+publish one unreviewed.
+
+**Grade A is not accepted.** A needs corroboration from a later
+session, which a note being written cannot have, so the rule would
+never fire - and a rule that silently never fires is worse than no
+rule, because somebody believes the queue is being drained. Use B.
+
+Worth knowing before turning grade-based approval on: the grade is
+computed by heuristics from the title and body, so a note that happens
+to contain a lot of backticks and no hedging scores well whether or not
+it is true. The grade measures whether an agent *could use* a note, not
+whether it is *correct*. Reserved tags and the deterministic
+duplicate/trivial rejections are what stand between a confident wrong
+note and the graph; grade-based approval trades some of that review for
+speed, deliberately.
 
 ## Managing users
 

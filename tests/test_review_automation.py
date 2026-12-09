@@ -185,11 +185,26 @@ def test_auto_rejection_is_counted_by_cause(live_server, client_lib):
     import urllib.request
 
     def value(name, labels):
+        """Summed across teams - every series carries a team label now."""
+        import re
+
         with urllib.request.urlopen(live_server + "/metrics", timeout=10) as resp:
-            for line in resp.read().decode().splitlines():
-                if line.startswith(name + labels + " "):
-                    return float(line.split()[1])
-        return 0.0
+            text = resp.read().decode()
+        want = dict(re.findall(r'(\w+)="([^"]*)"', labels))
+        total = 0.0
+        for line in text.splitlines():
+            if line.startswith("#") or not line.startswith(name):
+                continue
+            rest = line[len(name):]
+            if rest.startswith(" "):
+                got = {}
+            elif rest.startswith("{"):
+                got = dict(re.findall(r'(\w+)="([^"]*)"', rest.split("}")[0]))
+            else:
+                continue
+            if all(got.get(k) == v for k, v in want.items()):
+                total += float(line.rsplit(" ", 1)[1])
+        return total
 
     c, _, _ = _team(client_lib, live_server)
     c.log_session(title="Dupe", body="body")

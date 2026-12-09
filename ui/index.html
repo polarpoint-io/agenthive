@@ -227,10 +227,21 @@
       <p class="sub">A rule skips the queue for writes that match it. Reserved tags are held for review regardless, so a broad rule cannot quietly wave through a secret or an incident note.</p>
       <div class="row">
         <input id="ruleTag" placeholder="match tag (e.g. postgres)">
-        <span class="sub">or</span>
         <input id="ruleAgent" placeholder="match agent id">
+        <select id="ruleGrade" aria-label="Minimum grade">
+          <option value="">any grade</option>
+          <option value="B">grade B or better</option>
+          <option value="C">grade C or better</option>
+          <option value="D">grade D or better</option>
+        </select>
         <button onclick="createRule()">Add rule</button>
       </div>
+      <p class="sub" style="margin-top:8px">
+        Conditions are combined with <b>and</b>: a rule with a tag and a
+        grade needs both. Grade A is not offered because it requires
+        corroboration from a later session, which a note being written
+        cannot have, so such a rule would never fire.
+      </p>
       <div id="rulesList" class="empty" style="margin-top:12px">No rules yet.</div>
     </div>
 
@@ -645,19 +656,35 @@ async function loadRules(){
     box.className = '';
     box.innerHTML = '<table><tr><th>Match</th><th>Created by</th><th></th></tr>' + rules.map(r => `
       <tr>
-        <td>${r.match_tag ? 'tag: ' + escapeHtml(r.match_tag) : 'agent: ' + escapeHtml(r.match_agent_id)}</td>
+        <td>${[
+              r.match_tag ? 'tag: ' + escapeHtml(r.match_tag) : null,
+              r.match_agent_id ? 'agent: ' + escapeHtml(r.match_agent_id) : null,
+              r.min_grade ? 'grade ' + escapeHtml(r.min_grade) + ' or better' : null,
+            ].filter(Boolean).join(' <b>and</b> ')}</td>
         <td>${escapeHtml(r.created_by)}</td>
         <td><button class="secondary" onclick="deleteRule('${r.id}')">Remove</button></td>
       </tr>`).join('') + '</table>';
   } catch(e){ /* non-admin users can't see rules; ignore */ }
 }
 async function createRule(){
+  const grade = (document.getElementById('ruleGrade') || {}).value || null;
   const tag = document.getElementById('ruleTag').value.trim();
   const agent = document.getElementById('ruleAgent').value.trim();
-  if (!tag && !agent){ showStatus('Enter a tag or an agent id.', 'err'); return; }
+  if (!tag && !agent && !grade){
+    showStatus('Enter a tag, an agent id, or a minimum grade.', 'err'); return;
+  }
+  // A grade-only rule approves every note that clears the bar, which is
+  // what it is for, but it is worth saying out loud before it is on.
+  if (grade && !tag && !agent && !confirm(
+        `Auto-approve every note graded ${grade} or better, with no tag or `
+        + `agent condition? Reserved tags still reach a human.`)) return;
   try {
-    await api('/teams/' + conn.teamId + '/auto-approve-rules', {method:'POST', body: JSON.stringify({match_tag: tag || null, match_agent_id: agent || null})});
-    document.getElementById('ruleTag').value=''; document.getElementById('ruleAgent').value='';
+    await api('/teams/' + conn.teamId + '/auto-approve-rules', {method:'POST',
+      body: JSON.stringify({match_tag: tag || null, match_agent_id: agent || null,
+                            min_grade: grade})});
+    document.getElementById('ruleTag').value='';
+    document.getElementById('ruleAgent').value='';
+    document.getElementById('ruleGrade').value='';
     await loadRules();
     showStatus('Rule added.', 'ok');
   } catch(e){ showStatus(e.message, 'err'); }

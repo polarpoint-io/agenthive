@@ -254,13 +254,32 @@ def test_suggestions_are_admin_only(live_server, client_lib):
 # --- the learning loop, and whether it can be seen ---------------------
 
 def _metric(base_url, name, labels=""):
+    """Sum a metric across every series whose labels include `labels`.
+
+    Series carry a `team` label now, so matching a whole line prefix
+    would find nothing. What these tests mean by a metric is "how much,
+    in total", which is a sum over the matching series - the same thing
+    `sum(metric)` does in PromQL.
+    """
+    import re
     import urllib.request
-    target = name + labels
+
+    want = dict(re.findall(r'(\w+)="([^"]*)"', labels))
+    total = 0.0
     with urllib.request.urlopen(base_url + "/metrics", timeout=10) as resp:
         for line in resp.read().decode().splitlines():
-            if line.startswith(target + " "):
-                return float(line.split()[1])
-    return 0.0
+            if line.startswith("#") or not line.startswith(name):
+                continue
+            rest = line[len(name):]
+            if rest.startswith(" "):
+                got = {}
+            elif rest.startswith("{"):
+                got = dict(re.findall(r'(\w+)="([^"]*)"', rest.split("}")[0]))
+            else:
+                continue  # a longer metric name that happens to share a prefix
+            if all(got.get(k) == v for k, v in want.items()):
+                total += float(line.rsplit(" ", 1)[1])
+    return total
 
 
 def test_a_filled_gap_stops_being_a_gap(live_server, client_lib):

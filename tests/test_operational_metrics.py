@@ -9,6 +9,7 @@ titles don't error either; they just return a weaker neighborhood. The
 point of each metric here is to make a silent degradation visible, so
 each test checks the series actually moves.
 """
+import re
 import urllib.error
 import urllib.request
 
@@ -21,11 +22,27 @@ def _metrics(base_url):
 
 
 def _value(text, name, labels=""):
-    target = name + labels
+    """Sum a metric across every series matching `labels`.
+
+    Series carry a `team` label now, so an exact line match finds
+    nothing. The question these tests ask is "how much in total",
+    which is what sum() does in PromQL.
+    """
+    want = dict(re.findall(r'(\w+)="([^"]*)"', labels))
+    total = 0.0
     for line in text.splitlines():
-        if line.startswith(target + " "):
-            return float(line.split()[1])
-    return 0.0
+        if line.startswith("#") or not line.startswith(name):
+            continue
+        rest = line[len(name):]
+        if rest.startswith(" "):
+            got = {}
+        elif rest.startswith("{"):
+            got = dict(re.findall(r'(\w+)="([^"]*)"', rest.split("}")[0]))
+        else:
+            continue
+        if all(got.get(k) == v for k, v in want.items()):
+            total += float(line.rsplit(" ", 1)[1])
+    return total
 
 
 def _team(client_lib, live_server, name="Platform Team"):

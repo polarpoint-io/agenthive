@@ -478,6 +478,38 @@ benchmark — the same tasks run with and without, repeated — which is
 what `experiments/` is for.
 
 
+## The `team` label
+
+Every per-team series carries `team`, so the dashboard's **Team**
+variable filters the whole thing. Four metrics stay global because they
+describe the process rather than a team: `agenthive_http_requests_total`,
+`agenthive_http_request_duration_seconds`, `agenthive_auth_failures_total`
+(it fires before a team is known) and `agenthive_db_up`. The deprecated
+`agenthive_cache_*` aliases are also unlabelled and go away in 2.0.
+
+**The label is capped.** Teams are usually tens, which is what makes
+this safe where a user label would not be - users churn, and a label
+whose values keep appearing is how a metrics endpoint becomes a memory
+leak. "Usually" is not "always", so past
+`AGENTHIVE_METRICS_MAX_TEAMS` (default 200, roughly 10,000 series)
+further teams share one `other` bucket. Totals stay correct and memory
+stops growing.
+
+| Value | Means |
+|---|---|
+| a team id | That team |
+| `other` | Teams beyond the cap, pooled |
+| `none` | A call site that did not supply one |
+| `all` | The label is switched off (`AGENTHIVE_METRICS_TEAM_LABEL=false`) |
+
+Switching it off collapses to one stable value rather than dropping the
+label, so a panel filtering on team shows one line instead of nothing.
+
+**Upgrading:** a query like `agenthive_tokens_served_total` now returns
+one series per team instead of one. Aggregate explicitly -
+`sum(agenthive_tokens_served_total)` - or filter with
+`{team=~"$team"}`. The shipped dashboard already does.
+
 ## Cost, as distinct from tokens
 
 Everything above counts tokens. These price them. A cache read costs

@@ -361,10 +361,20 @@ class TeamMemoryClient:
         return self._request(
             "DELETE", "/teams/" + self._team_id() + "/auto-reject-rules/" + rule_id)
 
-    def create_auto_approve_rule(self, match_tag: str = None, match_agent_id: str = None) -> dict:
+    def create_auto_approve_rule(self, match_tag: str = None,
+                                  match_agent_id: str = None,
+                                  min_grade: str = None) -> dict:
+        """A rule that skips the review queue.
+
+        `min_grade` ("B", "C" or "D") approves anything the usefulness
+        scorer rates at least that well. Conditions are ANDed: a rule
+        with a tag and a grade needs both. Reserved tags still reach a
+        human whatever the grade.
+        """
         return self._request(
             "POST", "/teams/" + self._team_id() + "/auto-approve-rules",
-            body={"match_tag": match_tag, "match_agent_id": match_agent_id},
+            body={"match_tag": match_tag, "match_agent_id": match_agent_id,
+                  "min_grade": min_grade},
         )
 
     def list_auto_approve_rules(self) -> dict:

@@ -39,7 +39,7 @@
       },
       "targets": [
         {
-          "expr": "agenthive_tokens_avoided_total",
+          "expr": "agenthive_tokens_avoided_total{team=~\"$team\"}",
           "legendFormat": "tokens avoided"
         }
       ],
@@ -67,11 +67,11 @@
       },
       "targets": [
         {
-          "expr": "rate(agenthive_tokens_served_total[15m])",
+          "expr": "rate(agenthive_tokens_served_total{team=~\"$team\"}[15m])",
           "legendFormat": "served"
         },
         {
-          "expr": "rate(agenthive_tokens_avoided_total[15m])",
+          "expr": "rate(agenthive_tokens_avoided_total{team=~\"$team\"}[15m])",
           "legendFormat": "avoided"
         }
       ],
@@ -93,7 +93,7 @@
       },
       "targets": [
         {
-          "expr": "sum(rate(agenthive_retrieval_reduction_pct_sum[1h])) / sum(rate(agenthive_retrieval_reduction_pct_count[1h]))",
+          "expr": "sum(rate(agenthive_retrieval_reduction_pct_sum{team=~\"$team\"}[1h])) / sum(rate(agenthive_retrieval_reduction_pct_count{team=~\"$team\"}[1h]))",
           "legendFormat": "avg reduction %"
         }
       ],
@@ -123,7 +123,7 @@
       },
       "targets": [
         {
-          "expr": "sum(rate(agenthive_cache_hits_total[15m])) / clamp_min(sum(rate(agenthive_cache_hits_total[15m])) + sum(rate(agenthive_cache_misses_total[15m])), 1)",
+          "expr": "sum(rate(agenthive_retrieval_cache_hits_total{team=~\"$team\"}[15m])) / clamp_min(sum(rate(agenthive_retrieval_cache_hits_total{team=~\"$team\"}[15m])) + sum(rate(agenthive_retrieval_cache_misses_total{team=~\"$team\"}[15m])), 1)",
           "legendFormat": "hit rate"
         }
       ],
@@ -153,11 +153,11 @@
       },
       "targets": [
         {
-          "expr": "rate(agenthive_cross_user_cache_hits_total[15m])",
+          "expr": "rate(agenthive_cross_user_cache_hits_total{team=~\"$team\"}[15m])",
           "legendFormat": "cross-user hits/s"
         },
         {
-          "expr": "rate(agenthive_cache_hits_total[15m])",
+          "expr": "rate(agenthive_cross_user_cache_hits_total{team=~\"$team\"}[15m])",
           "legendFormat": "all hits/s"
         }
       ],
@@ -179,7 +179,7 @@
       },
       "targets": [
         {
-          "expr": "agenthive_memory_nodes",
+          "expr": "agenthive_memory_nodes{team=~\"$team\"}",
           "legendFormat": "{{status}}"
         }
       ],
@@ -201,15 +201,15 @@
       },
       "targets": [
         {
-          "expr": "rate(agenthive_memory_writes_total{status=\"auto_approved\"}[1h])",
+          "expr": "rate(agenthive_memory_writes_total{team=~\"$team\",status=\"auto_approved\"}[1h])",
           "legendFormat": "auto-approved"
         },
         {
-          "expr": "rate(agenthive_memory_reviews_total{decision=\"approved\"}[1h])",
+          "expr": "rate(agenthive_memory_reviews_total{team=~\"$team\",decision=\"approved\"}[1h])",
           "legendFormat": "manually approved"
         },
         {
-          "expr": "rate(agenthive_memory_reviews_total{decision=\"rejected\"}[1h])",
+          "expr": "rate(agenthive_memory_reviews_total{team=~\"$team\",decision=\"rejected\"}[1h])",
           "legendFormat": "rejected"
         }
       ],
@@ -304,7 +304,7 @@
       },
       "targets": [
         {
-          "expr": "sum(rate(agenthive_retrieval_hits_total[15m])) / clamp_min(sum(rate(agenthive_retrieval_hits_total[15m])) + sum(rate(agenthive_retrieval_empty_total[15m])), 1)",
+          "expr": "sum(rate(agenthive_retrieval_hits_total{team=~\"$team\"}[15m])) / clamp_min(sum(rate(agenthive_retrieval_hits_total{team=~\"$team\"}[15m])) + sum(rate(agenthive_retrieval_empty_total{team=~\"$team\"}[15m])), 1)",
           "legendFormat": "hit rate"
         }
       ],
@@ -334,11 +334,11 @@
       },
       "targets": [
         {
-          "expr": "rate(agenthive_retrieval_hits_total[15m])",
+          "expr": "rate(agenthive_retrieval_hits_total{team=~\"$team\"}[15m])",
           "legendFormat": "returned a note"
         },
         {
-          "expr": "rate(agenthive_retrieval_empty_total[15m])",
+          "expr": "rate(agenthive_retrieval_empty_total{team=~\"$team\"}[15m])",
           "legendFormat": "empty"
         }
       ],
@@ -390,7 +390,7 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "sum by (arm) (increase(agenthive_measured_cost_usd_total[1d]))",
+          "expr": "sum by (arm) (increase(agenthive_measured_cost_usd_total{team=~\"$team\"}[1d]))",
           "legendFormat": "{{arm}}",
           "refId": "A"
         }
@@ -424,7 +424,7 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "sum by (arm) (increase(agenthive_measured_cost_usd_total[1d]))\n  / clamp_min(sum by (arm) (increase(agenthive_measured_sessions_total[1d])), 1)",
+          "expr": "sum by (arm) (increase(agenthive_measured_cost_usd_total{team=~\"$team\"}[1d]))\n  / clamp_min(sum by (arm) (increase(agenthive_measured_sessions_total{team=~\"$team\"}[1d])), 1)",
           "legendFormat": "{{arm}}",
           "refId": "A"
         }
@@ -458,7 +458,7 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "sum by (kind) (increase(agenthive_cost_injected_usd_total[1d]))",
+          "expr": "sum by (kind) (increase(agenthive_cost_injected_usd_total{team=~\"$team\"}[1d]))",
           "legendFormat": "{{kind}}",
           "refId": "A"
         }
@@ -495,7 +495,7 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "increase(agenthive_cost_avoided_usd_total[24h])\n  - sum(increase(agenthive_cost_injected_usd_total[24h]))",
+          "expr": "increase(agenthive_cost_avoided_usd_total{team=~\"$team\"}[24h])\n  - sum(increase(agenthive_cost_injected_usd_total{team=~\"$team\"}[24h]))",
           "legendFormat": "net 24h",
           "refId": "A"
         }
@@ -547,7 +547,7 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "increase(agenthive_prefix_cost_usd_total[1d])",
+          "expr": "increase(agenthive_prefix_cost_usd_total{team=~\"$team\"}[1d])",
           "legendFormat": "actually charged",
           "refId": "A"
         },
@@ -556,7 +556,7 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "increase(agenthive_prefix_cost_usd_total[1d])\n  / clamp_min(histogram_quantile(0.5, sum by (le) (rate(agenthive_prefix_turn_multiplier_bucket[1d]))), 1)",
+          "expr": "increase(agenthive_prefix_cost_usd_total{team=~\"$team\"}[1d])\n  / clamp_min(histogram_quantile(0.5, sum by (le) (rate(agenthive_prefix_turn_multiplier_bucket{team=~\"$team\"}[1d]))), 1)",
           "legendFormat": "if charged once",
           "refId": "B"
         }
@@ -589,7 +589,7 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "histogram_quantile(0.5, sum by (le) (rate(agenthive_prefix_turn_multiplier_bucket[1d])))",
+          "expr": "histogram_quantile(0.5, sum by (le) (rate(agenthive_prefix_turn_multiplier_bucket{team=~\"$team\"}[1d])))",
           "legendFormat": "median",
           "refId": "A"
         },
@@ -598,7 +598,7 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "histogram_quantile(0.9, sum by (le) (rate(agenthive_prefix_turn_multiplier_bucket[1d])))",
+          "expr": "histogram_quantile(0.9, sum by (le) (rate(agenthive_prefix_turn_multiplier_bucket{team=~\"$team\"}[1d])))",
           "legendFormat": "p90",
           "refId": "B"
         }
@@ -631,7 +631,7 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "increase(agenthive_facts_prefix_changed_total[1d])",
+          "expr": "increase(agenthive_facts_prefix_changed_total{team=~\"$team\"}[1d])",
           "legendFormat": "prefix changed",
           "refId": "A"
         },
@@ -640,7 +640,7 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "increase(agenthive_facts_served_total[1d])",
+          "expr": "increase(agenthive_facts_served_total{team=~\"$team\"}[1d])",
           "legendFormat": "injections",
           "refId": "B"
         }
@@ -691,7 +691,7 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "sum by (called) (increase(agenthive_tool_definition_tokens_total[1d]))",
+          "expr": "sum by (called) (increase(agenthive_tool_definition_tokens_total{team=~\"$team\"}[1d]))",
           "legendFormat": "called={{called}}",
           "refId": "A"
         }
@@ -728,7 +728,7 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "increase(agenthive_tool_definition_tokens_total{called=\"no\"}[1d])\n  / clamp_min(sum(increase(agenthive_tool_definition_tokens_total[1d])), 1)",
+          "expr": "increase(agenthive_tool_definition_tokens_total{team=~\"$team\",called=\"no\"}[1d])\n  / clamp_min(sum(increase(agenthive_tool_definition_tokens_total{team=~\"$team\"}[1d])), 1)",
           "legendFormat": "unused share",
           "refId": "A"
         }
@@ -779,7 +779,7 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "sum by (arm) (increase(agenthive_measured_tokens_total{kind=\"output\"}[1d]))\n  / clamp_min(sum by (arm) (increase(agenthive_measured_cost_usd_total[1d])), 0.01)",
+          "expr": "sum by (arm) (increase(agenthive_measured_tokens_total{team=~\"$team\",kind=\"output\"}[1d]))\n  / clamp_min(sum by (arm) (increase(agenthive_measured_cost_usd_total{team=~\"$team\"}[1d])), 0.01)",
           "legendFormat": "{{arm}}",
           "refId": "A"
         }
@@ -812,7 +812,7 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "sum by (arm) (increase(agenthive_measured_tokens_total{kind=~\"input|cache_read|cache_write\"}[1d]))\n  / clamp_min(sum by (arm) (increase(agenthive_measured_tokens_total{kind=\"output\"}[1d])), 1)",
+          "expr": "sum by (arm) (increase(agenthive_measured_tokens_total{team=~\"$team\",kind=~\"input|cache_read|cache_write\"}[1d]))\n  / clamp_min(sum by (arm) (increase(agenthive_measured_tokens_total{team=~\"$team\",kind=\"output\"}[1d])), 1)",
           "legendFormat": "{{arm}}",
           "refId": "A"
         }
@@ -846,7 +846,7 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "sum(increase(agenthive_measured_tokens_total{kind=\"cache_read\"}[1d]))\n  / clamp_min(sum(increase(agenthive_measured_tokens_total{kind=~\"input|cache_read|cache_write\"}[1d])), 1)",
+          "expr": "sum(increase(agenthive_measured_tokens_total{team=~\"$team\",kind=\"cache_read\"}[1d]))\n  / clamp_min(sum(increase(agenthive_measured_tokens_total{team=~\"$team\",kind=~\"input|cache_read|cache_write\"}[1d])), 1)",
           "legendFormat": "cache read share",
           "refId": "A"
         }
@@ -879,11 +879,41 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "sum by (reason) (increase(agenthive_unpriced_records_total[1d]))",
+          "expr": "sum by (reason) (increase(agenthive_unpriced_records_total{team=~\"$team\"}[1d]))",
           "legendFormat": "{{reason}}",
           "refId": "A"
         }
       ]
     }
-  ]
+  ],
+  "templating": {
+    "list": [
+      {
+        "name": "team",
+        "label": "Team",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${DS_PROMETHEUS}"
+        },
+        "query": {
+          "query": "label_values(agenthive_memory_writes_total, team)",
+          "refId": "team"
+        },
+        "refresh": 1,
+        "includeAll": true,
+        "allValue": ".*",
+        "multi": true,
+        "current": {
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        },
+        "description": "Filters every panel. 'other' is the overflow bucket once more than AGENTHIVE_METRICS_MAX_TEAMS teams exist; 'all' means the label is switched off."
+      }
+    ]
+  }
 }

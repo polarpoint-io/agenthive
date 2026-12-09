@@ -689,7 +689,7 @@ class Handler(BaseHTTPRequestHandler):
                    if quality["suggestion"] else "")
                 + " (Set AGENTHIVE_REJECT_UNFINDABLE_TITLES=false to warn "
                   "instead of refusing.)")
-        metrics.record_title_quality(quality)
+        metrics.record_title_quality(quality, team=params["team_id"])
 
         # Graded, never gated. Retrieval either matches a title or it
         # does not, so a bad title is refused above; what an agent can
@@ -698,12 +698,12 @@ class Handler(BaseHTTPRequestHandler):
         # shown to the reviewer and orderable instead.
         graded = governance.usefulness(body["title"], body["body"],
                                         body.get("tags"))
-        metrics.record_usefulness(graded)
+        metrics.record_usefulness(graded, team=params["team_id"])
 
         clean_title, t_stripped = governance.strip_private(body["title"])
         clean_body, b_stripped = governance.strip_private(body["body"])
         stripped = t_stripped + b_stripped
-        metrics.record_private_stripped(stripped)
+        metrics.record_private_stripped(stripped, team=params["team_id"])
 
         with tracing.TRACER.start_as_current_span("memory.write") as span:
             span.set_attribute("agenthive.private_blocks_stripped", stripped)
@@ -722,13 +722,13 @@ class Handler(BaseHTTPRequestHandler):
             span.set_attribute("agenthive.auto_approved", bool(node.get("auto_approved")))
             if getattr(STORE, "last_auto_approve_blocked", False):
                 span.set_attribute("agenthive.auto_approve_blocked", True)
-                metrics.record_auto_approve_blocked()
+                metrics.record_auto_approve_blocked(team=params["team_id"])
             auto_rejected = getattr(STORE, "last_auto_reject_reason", None)
             if auto_rejected:
                 span.set_attribute("agenthive.auto_rejected", True)
-                metrics.record_auto_reject(auto_rejected)
+                metrics.record_auto_reject(auto_rejected, team=params["team_id"])
         metrics.record_write(auto_approved=bool(node.get("auto_approved")),
-                             tags=node.get("tags"))
+                             tags=node.get("tags"), team=params["team_id"])
         if session_id:
             outcome = body.get("outcome")
             turns = body.get("turns")
@@ -737,7 +737,7 @@ class Handler(BaseHTTPRequestHandler):
                 outcome=outcome, turns=int(turns) if turns else None,
                 commit_sha=body.get("commit_sha"),
             )
-            metrics.record_session_report(outcome, turns)
+            metrics.record_session_report(outcome, turns, team=params["team_id"])
         if node["status"] == "approved" and CACHE is not None:
             with tracing.TRACER.start_as_current_span("cache.invalidate_team"):
                 CACHE.invalidate_team(params["team_id"])  # a new approved node changes the graph
@@ -786,7 +786,7 @@ class Handler(BaseHTTPRequestHandler):
             urgent = sum(1 for n in triaged if n["closes_gap"])
             span.set_attribute("agenthive.pending_count", len(triaged))
             span.set_attribute("agenthive.closes_gap_count", urgent)
-        metrics.record_proposals("triage", urgent)
+        metrics.record_proposals("triage", urgent, team=params["team_id"])
         self._send(200, {"pending": triaged, "closes_gap": urgent, "order": "triage"})
         return 200
 
@@ -821,7 +821,7 @@ class Handler(BaseHTTPRequestHandler):
                                         user["id"], reason)
             span.set_attribute("agenthive.decided", result["decided"])
         for _ in range(result["decided"]):
-            metrics.record_review(approved=approve)
+            metrics.record_review(approved=approve, team=params["team_id"])
         CACHE.invalidate_team(params["team_id"])
         self._send(200, result)
         return 200
@@ -851,7 +851,8 @@ class Handler(BaseHTTPRequestHandler):
             span.set_attribute("agenthive.decision", "approved")
             updated = STORE.review(params["node_id"], True, body.get("reviewed_by") or user["name"])
         metrics.record_review(approved=True,
-                              latency_seconds=updated.get("review_latency_seconds"))
+                              latency_seconds=updated.get("review_latency_seconds"),
+                              team=params["team_id"])
         if CACHE is not None:
             with tracing.TRACER.start_as_current_span("cache.invalidate_team"):
                 CACHE.invalidate_team(params["team_id"])  # newly-approved node joins the graph
@@ -870,7 +871,8 @@ class Handler(BaseHTTPRequestHandler):
                 params["node_id"], False, body.get("reviewed_by") or user["name"], body.get("reason", "")
             )
         metrics.record_review(approved=False,
-                              latency_seconds=updated.get("review_latency_seconds"))
+                              latency_seconds=updated.get("review_latency_seconds"),
+                              team=params["team_id"])
         # Rejecting an ALREADY-APPROVED node changes the graph exactly as
         # much as approving one does, and for a more urgent reason:
         # somebody has decided this must stop being served. Without this,
@@ -926,7 +928,7 @@ class Handler(BaseHTTPRequestHandler):
             with tracing.TRACER.start_as_current_span("retrieval.held_out") as span:
                 span.set_attribute("agenthive.held_out", True)
                 STORE.touch_session(team_id, session_id, user["id"], held_out=True)
-            metrics.record_holdout()
+            metrics.record_holdout(team=params["team_id"])
             # Said out loud. A silently empty result would look like a
             # graph with nothing in it, and the caller would have no way
             # to tell the difference.
@@ -995,7 +997,7 @@ class Handler(BaseHTTPRequestHandler):
                 if recovered:
                     span.set_attribute("agenthive.gap_closed", True)
                     span.set_attribute("agenthive.misses_recovered", recovered)
-                    metrics.record_gap_closed(recovered)
+                    metrics.record_gap_closed(recovered, team=params["team_id"])
         else:
             with tracing.TRACER.start_as_current_span("access_log.record_miss") as span:
                 span.set_attribute("agenthive.anchor", anchor)
@@ -1028,9 +1030,9 @@ class Handler(BaseHTTPRequestHandler):
                 "have titles and per-node costs instead of bodies. Call "
                 "fetch_nodes with the ids worth reading. Pass mode=full to "
                 "override.")
-        metrics.record_retrieval(payload, cache_status, cross_user, mode=mode)
+        metrics.record_retrieval(payload, cache_status, cross_user, mode=mode, team=params["team_id"])
         if auto:
-            metrics.record_auto_index()
+            metrics.record_auto_index(team=params["team_id"])
         STORE.touch_session(team_id, session_id, user["id"],
                             nodes=payload.get("neighborhood_count", 0),
                             tokens=payload.get("approx_tokens", 0))
@@ -1067,7 +1069,7 @@ class Handler(BaseHTTPRequestHandler):
         if served_ids:
             with tracing.TRACER.start_as_current_span("access_log.record"):
                 STORE.record_access(team_id, served_ids, user["id"])
-        metrics.record_fetch(result)
+        metrics.record_fetch(result, team=params["team_id"])
 
         self._send(200, result)
         return 200
@@ -1094,7 +1096,7 @@ class Handler(BaseHTTPRequestHandler):
                 params["team_id"], params["node_id"], user["id"],
                 verdict, body.get("reason", ""),
             )
-        metrics.record_feedback(verdict)
+        metrics.record_feedback(verdict, team=params["team_id"])
         # Verdicts ride along in retrieval results, so a cached
         # neighbourhood now carries stale counts.
         if CACHE is not None:
@@ -1109,7 +1111,7 @@ class Handler(BaseHTTPRequestHandler):
         IN. This is the other direction: what is already in and should
         probably come out."""
         disputed = STORE.list_disputed(params["team_id"])
-        metrics.record_proposals("disputed", len(disputed))
+        metrics.record_proposals("disputed", len(disputed), team=params["team_id"])
         self._send(200, {"disputed": disputed})
         return 200
 
@@ -1137,10 +1139,10 @@ class Handler(BaseHTTPRequestHandler):
         model = (query.get("model") or [""])[0] if isinstance(
             query.get("model"), list) else (query.get("model") or "")
         if model:
-            metrics.record_prefix_cost(tokens, turns, str(model))
+            metrics.record_prefix_cost(tokens, turns, str(model), team=params["team_id"])
 
         metrics.record_facts_served(len(facts), tokens,
-                                     fingerprint=fingerprint)
+                                     fingerprint=fingerprint, team=params["team_id"])
         self._send(200, {
             "facts": facts,
             "approx_tokens": tokens,
@@ -1202,7 +1204,7 @@ class Handler(BaseHTTPRequestHandler):
             if not result["priced"]:
                 unpriced += 1
             stored.append(result)
-            metrics.record_measured_usage(report, result["cost_usd"])
+            metrics.record_measured_usage(report, result["cost_usd"], team=params["team_id"])
 
         self._send(200, {"stored": len(stored), "unpriced": unpriced,
                           "sessions": stored})
@@ -1240,13 +1242,13 @@ class Handler(BaseHTTPRequestHandler):
         """
         rows = STORE.model_fit(params["team_id"])
         proposals = insights.propose_right_sizing(rows)
-        metrics.record_proposals("model_fit", len(proposals))
+        metrics.record_proposals("model_fit", len(proposals), team=params["team_id"])
         self._send(200, {"observed": rows, "proposals": proposals})
         return 200
 
     def h_tool_pruning(self, params, query, user):
         proposal = insights.propose_tool_pruning(STORE.tool_usage(params["team_id"]))
-        metrics.record_proposals("tool_prune", len(proposal["prune"]))
+        metrics.record_proposals("tool_prune", len(proposal["prune"]), team=params["team_id"])
         self._send(200, proposal)
         return 200
 
@@ -1277,7 +1279,7 @@ class Handler(BaseHTTPRequestHandler):
         if not isinstance(survived, bool):
             raise ValueError("survived must be true or false")
         STORE.record_work_survival(params["team_id"], params["session_id"], survived)
-        metrics.record_work_survival(survived)
+        metrics.record_work_survival(survived, team=params["team_id"])
         self._send(200, {"session_id": params["session_id"], "work_survived": survived})
         return 200
 
@@ -1292,7 +1294,7 @@ class Handler(BaseHTTPRequestHandler):
             rows = STORE.list_retrieval_misses(team_id, min_count=1, limit=100)
             gaps = insights.rank_gaps(rows, STORE.list_pending(team_id), min_count=min_count)
             span.set_attribute("agenthive.gap_count", len(gaps))
-        metrics.record_proposals("gap", len(gaps))
+        metrics.record_proposals("gap", len(gaps), team=params["team_id"])
         self._send(200, {
             "gaps": gaps,
             "awaiting_review": sum(1 for g in gaps if g["awaiting_review"]),
@@ -1358,7 +1360,7 @@ class Handler(BaseHTTPRequestHandler):
                 min_overlap=min_overlap, min_score=min_score,
             )
             span.set_attribute("agenthive.alias_candidate_count", len(candidates))
-        metrics.record_proposals("alias", len(candidates))
+        metrics.record_proposals("alias", len(candidates), team=params["team_id"])
         self._send(200, {"aliases": candidates, "min_overlap": min_overlap, "min_score": min_score})
         return 200
 
@@ -1370,7 +1372,7 @@ class Handler(BaseHTTPRequestHandler):
             suggestions = insights.suggest_links(
                 pairs, STORE.approved_nodes(team_id), min_shared=min_shared)
             span.set_attribute("agenthive.suggestion_count", len(suggestions))
-        metrics.record_proposals("link", len(suggestions))
+        metrics.record_proposals("link", len(suggestions), team=params["team_id"])
         self._send(200, {"min_shared": min_shared, "links": suggestions})
         return 200
 
@@ -1382,8 +1384,8 @@ class Handler(BaseHTTPRequestHandler):
             changes = insights.propose_tiers(stats)
             stale = insights.find_stale(stats, min_age_days=min_age_days)
             span.set_attribute("agenthive.tier_changes", len(changes))
-        metrics.record_proposals("tier", len(changes))
-        metrics.record_proposals("stale", len(stale))
+        metrics.record_proposals("tier", len(changes), team=params["team_id"])
+        metrics.record_proposals("stale", len(stale), team=params["team_id"])
         self._send(200, {
             "changes": changes,
             "stale": stale,
@@ -1399,8 +1401,8 @@ class Handler(BaseHTTPRequestHandler):
                 STORE.list_auto_approve_rules(team_id, active_only=True),
             )
             span.set_attribute("agenthive.rule_candidates", len(found["rules"]))
-        metrics.record_proposals("rule", len(found["rules"]))
-        metrics.record_proposals("noisy", len(found["noisy"]))
+        metrics.record_proposals("rule", len(found["rules"]), team=params["team_id"])
+        metrics.record_proposals("noisy", len(found["noisy"]), team=params["team_id"])
         self._send(200, found)
         return 200
 
@@ -1437,7 +1439,7 @@ class Handler(BaseHTTPRequestHandler):
                 STORE.set_node_tier(team_id, node_id, tier)
                 applied.append({"id": node_id, "tier": tier, "direction": direction})
             span.set_attribute("agenthive.tiers_applied", len(applied))
-        metrics.record_tier_changes(applied)
+        metrics.record_tier_changes(applied, team=params["team_id"])
 
         if applied and CACHE is not None:
             with tracing.TRACER.start_as_current_span("cache.invalidate_team"):
@@ -1477,7 +1479,13 @@ class Handler(BaseHTTPRequestHandler):
         body = self._body()
         rule = STORE.create_auto_approve_rule(
             params["team_id"], created_by=user["name"],
-            match_tag=body.get("match_tag"), match_agent_id=body.get("match_agent_id"),
+            match_tag=body.get("match_tag"),
+            match_agent_id=body.get("match_agent_id"),
+            # Grade-based approval: skip the queue for anything the
+            # usefulness scorer rates at least this well. Reserved tags
+            # still hold regardless, so no grade is high enough to let
+            # a security_alert through unreviewed.
+            min_grade=body.get("min_grade"),
         )
         self._send(201, rule)
         return 201

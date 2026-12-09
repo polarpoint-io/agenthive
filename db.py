@@ -74,6 +74,10 @@ CREATE TABLE IF NOT EXISTS auto_approve_rules (
     team_id TEXT NOT NULL REFERENCES teams(id),
     match_tag TEXT,
     match_agent_id TEXT,
+    -- Auto-approve anything graded at least this well. A rule may use
+    -- this alone (grade is its only condition) or alongside a tag or
+    -- an agent, in which case every condition must hold.
+    min_grade TEXT,
     created_by TEXT NOT NULL,
     created_at TEXT NOT NULL,
     active INTEGER NOT NULL DEFAULT 1
@@ -443,6 +447,11 @@ class SqliteBackend:
                         f"ALTER TABLE memory_nodes ADD COLUMN {column} {kind}")
                 except sqlite3.OperationalError:
                     pass  # already has the column
+            try:
+                conn.execute(
+                    "ALTER TABLE auto_approve_rules ADD COLUMN min_grade TEXT")
+            except sqlite3.OperationalError:
+                pass  # already has the column
                 # Existing rows keep NULL rather than being back-filled
                 # with a guess. An ungraded node is ungraded, and the
                 # UI says so instead of showing it a fabricated E.
@@ -521,6 +530,8 @@ class PostgresBackend:
                             "usefulness_score INTEGER")
                 cur.execute("ALTER TABLE memory_nodes ADD COLUMN IF NOT EXISTS "
                             "usefulness_grade TEXT")
+                cur.execute("ALTER TABLE auto_approve_rules ADD COLUMN "
+                            "IF NOT EXISTS min_grade TEXT")
                 # See the matching comment in SqliteBackend.__init__ for
                 # why this index is created here rather than inline in
                 # SCHEMA.
@@ -839,16 +850,37 @@ class Store:
 
     # ---- auto-approve rules ----
 
+    #: Grades a rule may require. "A" is deliberately absent: it needs
+    #: corroboration from a later session, which a note being written
+    #: cannot have, so a rule asking for it would never fire. A rule
+    #: that can never fire is a bug, and a silent one - the queue keeps
+    #: filling while somebody believes it is being drained.
+    AUTO_APPROVE_GRADES = ("B", "C", "D")
+
     def create_auto_approve_rule(self, team_id: str, created_by: str,
-                                  match_tag: str = None, match_agent_id: str = None) -> dict:
-        if not match_tag and not match_agent_id:
-            raise ValueError("rule needs match_tag or match_agent_id")
+                                  match_tag: str = None,
+                                  match_agent_id: str = None,
+                                  min_grade: str = None) -> dict:
+        min_grade = (min_grade or "").strip().upper() or None
+        if not match_tag and not match_agent_id and not min_grade:
+            raise ValueError("rule needs match_tag, match_agent_id or min_grade")
+        if min_grade and min_grade not in self.AUTO_APPROVE_GRADES:
+            if min_grade == "A":
+                raise ValueError(
+                    "grade A needs corroboration from a later session, which "
+                    "a note being written cannot have, so this rule would "
+                    "never fire. Use B for 'well formed', and let A stay the "
+                    "mark of something confirmed in practice.")
+            raise ValueError("min_grade must be one of "
+                             + ", ".join(self.AUTO_APPROVE_GRADES))
         rule_id = new_id()
         self.backend.execute(
             "INSERT INTO auto_approve_rules "
-            "(id, team_id, match_tag, match_agent_id, created_by, created_at, active) "
-            "VALUES (?, ?, ?, ?, ?, ?, 1)",
-            (rule_id, team_id, match_tag, match_agent_id, created_by, now()),
+            "(id, team_id, match_tag, match_agent_id, min_grade, created_by, "
+            " created_at, active) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, 1)",
+            (rule_id, team_id, match_tag, match_agent_id, min_grade,
+             created_by, now()),
         )
         return self.backend.query_one(
             "SELECT * FROM auto_approve_rules WHERE id = ?", (rule_id,)
@@ -946,13 +978,28 @@ class Store:
                 return node
         return None
 
-    def find_matching_rule(self, team_id: str, tags, agent_id):
-        rules = self.list_auto_approve_rules(team_id, active_only=True)
+    def find_matching_rule(self, team_id: str, tags, agent_id, grade: str = ""):
+        """The first active rule whose conditions all hold.
+
+        Conditions are ANDed, not ORed: a rule saying "tag postgres,
+        grade B or better" means both. The alternative would make
+        adding a condition widen a rule instead of narrowing it, which
+        is the opposite of what anybody writing one expects.
+
+        Reserved tags are checked before this is ever called, so no
+        grade is high enough to auto-approve a security_alert.
+        """
         tags = set(tags or [])
-        for rule in rules:
-            if rule["match_tag"] and rule["match_tag"] in tags:
-                return rule
-            if rule["match_agent_id"] and rule["match_agent_id"] == agent_id:
+        for rule in self.list_auto_approve_rules(team_id, active_only=True):
+            conditions = []
+            if rule["match_tag"]:
+                conditions.append(rule["match_tag"] in tags)
+            if rule["match_agent_id"]:
+                conditions.append(rule["match_agent_id"] == agent_id)
+            threshold = _rule_min_grade(rule)
+            if threshold:
+                conditions.append(_grade_at_least(grade, threshold))
+            if conditions and all(conditions):
                 return rule
         return None
 
@@ -1014,7 +1061,8 @@ class Store:
 
         rule = None
         if reject_reason is None:
-            rule = self.find_matching_rule(team_id, tags, agent_id)
+            rule = self.find_matching_rule(team_id, tags, agent_id,
+                                           grade=graded["grade"])
             if rule is not None and human_only:
                 rule = None
                 self.last_auto_approve_blocked = True
@@ -2069,6 +2117,48 @@ class Store:
     # No team_id in the Prometheus labels (see metrics.py) - these three
     # are the only cross-team numbers exposed there.
 
+    # ---- per-team gauges, for the `team` label on /metrics ----
+    #
+    # One grouped query each rather than one query per team: a scrape
+    # must not get slower as teams are added, and N+1 at scrape time is
+    # the classic way a metrics endpoint starts timing out.
+
+    def team_node_status_counts(self) -> list:
+        rows = self.backend.query_all(
+            "SELECT team_id, status, COUNT(*) AS n FROM memory_nodes "
+            "GROUP BY team_id, status", ())
+        return [(r["team_id"], r["status"], int(r["n"])) for r in rows]
+
+    def team_tier_counts(self) -> list:
+        rows = self.backend.query_all(
+            "SELECT team_id, tier, COUNT(*) AS n FROM memory_nodes "
+            "WHERE status = 'approved' GROUP BY team_id, tier", ())
+        return [(r["team_id"], r["tier"], int(r["n"])) for r in rows]
+
+    def team_usefulness_histogram(self) -> list:
+        rows = self.backend.query_all(
+            "SELECT team_id, usefulness_grade AS grade, COUNT(*) AS n "
+            "FROM memory_nodes WHERE status = 'approved' "
+            "GROUP BY team_id, usefulness_grade", ())
+        known = {letter for _, letter, _ in governance.GRADES}
+        return [(r["team_id"], r["grade"] if r["grade"] in known else "ungraded",
+                 int(r["n"])) for r in rows]
+
+    def team_disputed_counts(self) -> list:
+        rows = self.backend.query_all(
+            "SELECT n.team_id, COUNT(DISTINCT n.id) AS n FROM memory_nodes n "
+            "JOIN memory_feedback f ON f.node_id = n.id "
+            "WHERE n.status = 'approved' AND f.verdict = 'contradicted' "
+            "GROUP BY n.team_id", ())
+        return [(r["team_id"], int(r["n"])) for r in rows]
+
+    def team_oldest_pending_age_seconds(self) -> list:
+        rows = self.backend.query_all(
+            "SELECT team_id, MIN(created_at) AS oldest FROM memory_nodes "
+            "WHERE status = 'pending' GROUP BY team_id", ())
+        return [(r["team_id"], _age_seconds(r["oldest"])) for r in rows
+                if r["oldest"]]
+
     def global_node_status_counts(self) -> dict:
         rows = self.backend.query_all(
             "SELECT status, COUNT(*) as n FROM memory_nodes GROUP BY status"
@@ -2137,6 +2227,30 @@ class Store:
     def global_team_count(self) -> int:
         row = self.backend.query_one("SELECT COUNT(*) as n FROM teams")
         return row["n"] if row else 0
+
+
+#: Grades best to worst, for threshold comparisons.
+_GRADE_ORDER = ("A", "B", "C", "D", "E")
+
+
+def _rule_min_grade(rule):
+    """A rule's min_grade, tolerating rows written before the column existed."""
+    try:
+        return rule["min_grade"]
+    except (KeyError, IndexError, TypeError):
+        return None
+
+
+def _grade_at_least(grade: str, threshold: str) -> bool:
+    """True when `grade` is at least as good as `threshold`.
+
+    An ungraded or unrecognised grade never qualifies. Treating "no
+    grade" as passing would auto-approve precisely the notes nothing
+    has judged.
+    """
+    if grade not in _GRADE_ORDER or threshold not in _GRADE_ORDER:
+        return False
+    return _GRADE_ORDER.index(grade) <= _GRADE_ORDER.index(threshold)
 
 
 def _row_to_node(row) -> dict:
