@@ -1,3 +1,21 @@
+# [1.15.0](https://github.com/polarpoint-io/agenthive/compare/v1.14.1...v1.15.0) (2026-12-09)
+
+
+### Bug Fixes
+
+* auth token TTL ([452b45c](https://github.com/polarpoint-io/agenthive/commit/452b45cfc6543442c977dd7e8d38844137e2d74a))
+* **auth:** a token TTL was a coin flip, not a floor ([5a20158](https://github.com/polarpoint-io/agenthive/commit/5a20158b04d45a093ba5f167d8fc5be04b2fbc2e))
+* **ci:** the UI smoke test still had the pipe race it claimed to have fixed ([2f50509](https://github.com/polarpoint-io/agenthive/commit/2f505097ee98c58b13afec50b3c75f0c439e9cb2))
+* **ci:** the UI smoke test still had the pipe race it claimed to have… ([546a515](https://github.com/polarpoint-io/agenthive/commit/546a515ee4026fa46f48e806a5593217493b39ae))
+* **db:** model_fit used an output alias in HAVING, which Postgres rejects ([4224c45](https://github.com/polarpoint-io/agenthive/commit/4224c452c79c470d553bcf707df35902730966ee))
+
+
+### Features
+
+* grade every note for agent usefulness, add bulk review, brand mark and DESIGN.md ([6749bfe](https://github.com/polarpoint-io/agenthive/commit/6749bfe4775f79d144b8c761a5d4db93ee3acbf7))
+* **metrics:** label every per-team series with team, and auto-approve by grade ([22ff8ec](https://github.com/polarpoint-io/agenthive/commit/22ff8eca05d8cee8dcd67929cef37844b4f231bb))
+* price tokens as money, measure usage from outside, and gate unfindable titles ([895a2c9](https://github.com/polarpoint-io/agenthive/commit/895a2c95b41b1c949d500f6df512f8ff2f959d2c))
+
 ## [1.14.1](https://github.com/polarpoint-io/agenthive/compare/v1.14.0...v1.14.1) (2026-12-04)
 
 
