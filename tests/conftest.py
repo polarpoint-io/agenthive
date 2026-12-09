@@ -101,7 +101,12 @@ def live_server_token_ttl(tmp_path):
     minted while this is running expires almost immediately, so
     tests/test_auth.py can prove expiry is enforced without waiting
     around for a realistic TTL. 2s (not 1s) leaves enough margin for a
-    couple of real HTTP round-trips to land before the window closes."""
+    couple of real HTTP round-trips to land before the window closes.
+
+    That margin only exists because `_token_expiry` rounds its base up.
+    It used to floor, so a "2 second" token could really last 1.0s and
+    the rotate test - which sleeps 1.0s before using the token - failed
+    on a loaded runner roughly half the time."""
     port = _free_port()
     db_path = str(tmp_path / "test.db")
     env = dict(os.environ)

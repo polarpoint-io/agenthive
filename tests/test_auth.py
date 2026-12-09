@@ -42,9 +42,45 @@ def test_expired_token_is_rejected_like_a_revoked_one(live_server_token_ttl, cli
     c = client_lib.TeamMemoryClient(live_server_token_ttl, admin["token"], team["id"])
     c.list_users()  # valid right away
 
-    time.sleep(2.5)
+    # TTL is 2s and the stamp has whole-second precision, so a
+    # token is good for at least 2s and under 3s. Waiting 3.5s
+    # clears the upper bound; 2.5s straddled it and made the
+    # outcome depend on where in the second the token was minted.
+    time.sleep(3.5)
     with pytest.raises(RuntimeError, match="401"):
         c.list_users()
+
+
+def test_a_ttl_is_a_floor_not_a_coin_flip(monkeypatch):
+    """A token must live at least as long as its TTL says.
+
+    The stamp has whole-second precision and `now()` floors, so
+    computing expiry from the raw clock silently shortened every token
+    by its fractional part: a 2-second TTL issued at x.9 expired 1.1
+    seconds later. Checked directly rather than by sleeping, so it is
+    exact and costs nothing.
+    """
+    import calendar
+    import importlib
+    import time as _time
+
+    monkeypatch.setenv("AGENTHIVE_TOKEN_TTL_SECONDS", "2")
+    import config
+    importlib.reload(config)
+    import db as _db
+    importlib.reload(_db)
+    try:
+        for _ in range(60):
+            issued = _time.time()
+            stamp = _db._token_expiry()
+            expires = calendar.timegm(_time.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ"))
+            assert expires - issued >= 2.0, (
+                f"a 2s token would have lasted {expires - issued:.3f}s")
+            _time.sleep(0.01)
+    finally:
+        monkeypatch.delenv("AGENTHIVE_TOKEN_TTL_SECONDS", raising=False)
+        importlib.reload(config)
+        importlib.reload(_db)
 
 
 def test_rotating_a_token_grants_a_fresh_expiry(live_server_token_ttl, client_lib):
@@ -63,7 +99,11 @@ def test_rotating_a_token_grants_a_fresh_expiry(live_server_token_ttl, client_li
     rotated_c = client_lib.TeamMemoryClient(live_server_token_ttl, rotated["token"], team["id"])
     rotated_c.retrieve_context("nothing yet")  # still valid past the original token's window
 
-    time.sleep(2.5)
+    # TTL is 2s and the stamp has whole-second precision, so a
+    # token is good for at least 2s and under 3s. Waiting 3.5s
+    # clears the upper bound; 2.5s straddled it and made the
+    # outcome depend on where in the second the token was minted.
+    time.sleep(3.5)
     with pytest.raises(RuntimeError, match="401"):
         rotated_c.retrieve_context("nothing yet")
 

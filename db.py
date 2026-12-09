@@ -404,15 +404,33 @@ def _age_seconds(stamp: str) -> float:
 
 def _token_expiry() -> str | None:
     """None if AGENTHIVE_TOKEN_TTL_SECONDS is unset/0 (tokens never expire
-    on their own - see config.py), else an ISO-8601 UTC timestamp
+    on their own - see config.py), else an ISO-8601 UTC timestamp at least
     `token_ttl_seconds` from now. Same sortable string format as now(), so
     expiry is just a string comparison (see user_by_token) - no datetime
-    parsing, no timezone-across-backends concerns."""
+    parsing, no timezone-across-backends concerns.
+
+    The ceiling matters. This format has whole-second precision and
+    `now()` floors, so computing the expiry from the raw clock threw
+    away the fractional part and shortened every token: issued at
+    10.9s with a 2s TTL, the stamp floored to 12 and `now()` reached
+    12 after only 1.1 seconds. A TTL could expire in as little as one
+    second more than zero of its nominal value, at random, depending
+    on where in the second it happened to be issued.
+
+    Rounding the base up instead makes the TTL a floor rather than a
+    coin flip: the token is good for at least `token_ttl_seconds` and
+    at most one second longer. A lifetime guarantee that is sometimes
+    half of what it says is the wrong way round for an auth token, and
+    it made anything testing expiry timing flaky by construction.
+    """
+    import math
+
     from config import CONFIG
 
     if CONFIG.token_ttl_seconds and CONFIG.token_ttl_seconds > 0:
+        base = math.ceil(time.time())
         return time.strftime(
-            "%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + CONFIG.token_ttl_seconds)
+            "%Y-%m-%dT%H:%M:%SZ", time.gmtime(base + CONFIG.token_ttl_seconds)
         )
     return None
 
@@ -1693,7 +1711,11 @@ class Store:
             "WHERE u.team_id = ? AND u.work_kind != '' AND u.model != '' "
             "  AND u.cost_usd IS NOT NULL "
             "GROUP BY u.work_kind, u.model "
-            "HAVING runs >= ? "
+            # COUNT(*), not the `runs` alias: SQLite resolves an output
+            # alias in HAVING and Postgres does not, so the alias form
+            # passed every local test and failed only on the Postgres
+            # job.
+            "HAVING COUNT(*) >= ? "
             "ORDER BY u.work_kind, avg_cost_usd ASC",
             (team_id, max(1, minimum_samples)),
         )

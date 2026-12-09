@@ -153,3 +153,46 @@ def test_usage_is_member_scoped_not_admin_only(live_server, client_lib):
     mc = client_lib.TeamMemoryClient(live_server, member["token"], team["id"])
 
     assert _usage(mc, session_id="from-a-member")["stored"] == 1
+
+
+def test_model_fit_runs_against_the_real_database(live_server, client_lib):
+    """Exercises the /model-fit aggregate end to end.
+
+    This query had `HAVING runs >= ?`, referring to its own output
+    alias. SQLite resolves that; Postgres does not. Nothing called the
+    endpoint, so it passed every local run and would only ever have
+    failed on the Postgres job - which is exactly the kind of gap an
+    endpoint with no test leaves.
+    """
+    c, _, _ = _team(client_lib, live_server)
+    for i in range(4):
+        _usage(c, session_id=f"fit-{i}", work_kind="refactor",
+               model="claude-sonnet-5")
+
+    result = c._request("GET", f"/teams/{c.team_id}/model-fit")
+    assert "observed" in result
+    assert "proposals" in result
+    rows = {r["model"] for r in result["observed"]}
+    assert "claude-sonnet-5" in rows
+
+
+def test_model_fit_honours_its_minimum_run_count(live_server, client_lib):
+    """One run of a model is not evidence about that model."""
+    c, _, _ = _team(client_lib, live_server)
+    _usage(c, session_id="only-one", work_kind="refactor",
+           model="claude-haiku-5")
+
+    result = c._request("GET", f"/teams/{c.team_id}/model-fit")
+    assert result["observed"] == []
+
+
+def test_cost_norms_and_usage_summary_run_against_the_real_database(
+        live_server, client_lib):
+    """Same reasoning: every aggregate gets touched by at least one test."""
+    c, _, _ = _team(client_lib, live_server)
+    _usage(c, session_id="n1", work_kind="refactor")
+
+    assert "norms" in c._request("GET", f"/teams/{c.team_id}/cost-norms")
+    summary = c._request("GET", f"/teams/{c.team_id}/usage")
+    assert set(summary) == {"arms", "by_day", "by_model"}
+    assert summary["by_day"] and summary["by_model"]
