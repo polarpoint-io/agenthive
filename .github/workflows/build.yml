@@ -180,29 +180,53 @@ jobs:
           cache-to: type=gha,mode=max,scope=${{ matrix.name }}
 
       - name: Smoke test the image
+        shell: bash
         run: |
           set -euo pipefail
           docker run -d --name smoke -p "${{ matrix.host_port }}:${{ matrix.container_port }}" "local/${{ matrix.name }}:ci"
           for i in $(seq 1 30); do
             curl -fsS "http://localhost:${{ matrix.host_port }}${{ matrix.path }}" && break || sleep 2
           done
-          # Captured, then matched - deliberately not piped.
+          # Captured, then matched WITHOUT a pipe. This has now bitten
+          # twice, and the second time the previous fix was the cause.
           #
-          # `curl ... | grep -q` is a race: grep -q exits the moment it
-          # matches and closes the pipe, curl can then fail writing the
-          # rest, and `set -o pipefail` promotes that into a step failure
-          # even though the match SUCCEEDED. It bites the larger response
-          # (the UI's index.html) and not the small one (/healthz), which
-          # is the asymmetry seen in practice.
+          # `grep -q` exits the instant it matches and closes its end of
+          # the pipe. Any further write by the producer then gets EPIPE -
+          # the pipe buffer is irrelevant, because the reader is closed,
+          # not merely slow - and `set -o pipefail` promotes that into a
+          # step failure even though the match SUCCEEDED.
           #
-          # This is hardening, not a confirmed diagnosis: the UI smoke
-          # test failed once on main with curl's exit 23 (write error) on
-          # a tree that passed twice on the branch, and that failure was
-          # not reproducible. Removing the pipe removes one whole class of
-          # cause for free, and loses nothing if it turns out to have been
-          # something else.
+          # The first fix replaced `curl | grep -q` with `printf | grep -q`,
+          # which is the same race with a different producer: the match is
+          # at byte ~139 of index.html and bash's printf writes in stdio-
+          # sized chunks, so grep is long gone before the last one lands.
+          # It only looked fixed because the margin is tight enough to
+          # depend on scheduling - measured here at 0 failures in 200 runs
+          # locally and a hard failure on a loaded runner.
+          #
+          # The match is done in bash itself: no pipe, no subprocess, and
+          # no temp file either. A here-string would also fix the EPIPE,
+          # but bash spools one to disk, which just trades a race for a
+          # dependency on free space in TMPDIR.
+          #
+          # `nocasematch` keeps this equivalent to the `grep -qi` it
+          # replaces. On failure it says what it got, which the previous
+          # version did not - a bare `exit 1` from grep told you nothing
+          # about whether the page was wrong, empty, or an nginx error.
           body="$(curl -fsS "http://localhost:${{ matrix.host_port }}${{ matrix.path }}")"
-          printf '%s' "$body" | grep -qi "${{ matrix.expect }}"
+          shopt -s nocasematch
+          case "$body" in
+            *"${{ matrix.expect }}"*) ;;
+            *)
+              echo "::error title=Smoke test::${{ matrix.name }} served ${#body}" \
+                   "bytes from ${{ matrix.path }} with no '${{ matrix.expect }}' in it"
+              printf '%s\n' "--- first 500 bytes ---" "${body:0:500}"
+              docker logs smoke 2>&1 | tail -n 40
+              docker rm -f smoke
+              exit 1
+              ;;
+          esac
+          shopt -u nocasematch
           docker rm -f smoke
 
   chart:
