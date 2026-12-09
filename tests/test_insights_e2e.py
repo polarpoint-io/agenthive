@@ -188,7 +188,7 @@ def test_applying_tiers_changes_what_retrieval_returns(live_server, client_lib):
 
 def test_apply_tiers_rejects_an_unknown_tier(live_server, client_lib):
     c, _, _ = _team(client_lib, live_server)
-    node = _approved(c, "Some note")
+    node = _approved(c, "Kafka consumer rebalance")
     out = c.apply_tiers([{"id": node["id"], "proposed_tier": "L9"}])
     assert out["applied"] == []
     assert out["skipped"][0]["reason"] == "invalid tier"

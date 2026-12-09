@@ -205,6 +205,57 @@ CREATE TABLE IF NOT EXISTS agent_sessions (
 CREATE INDEX IF NOT EXISTS idx_sessions_team_outcome
     ON agent_sessions(team_id, outcome);
 
+-- Measured usage, read from the harness's own trace files by the plugin.
+--
+-- Everything else in this schema is what AgentHive observed about
+-- itself. This table is the opposite: the real numbers the provider
+-- actually billed, read from the local transcript the runtime wrote,
+-- and reported by a hook that has no stake in the answer. It exists
+-- because a memory layer that scores its own savings against a
+-- baseline it chose is not evidence, and the first honest question -
+-- "what did sessions cost before any of this?" - could not previously
+-- be answered at all.
+--
+-- Content-free by construction. Numbers, enums, model and runtime
+-- identifiers only: no prompts, responses, tool arguments, paths, or
+-- titles. The plugin enforces this on the way out and the endpoint
+-- enforces it again on the way in.
+CREATE TABLE IF NOT EXISTS session_usage (
+    team_id TEXT NOT NULL REFERENCES teams(id),
+    user_id TEXT NOT NULL REFERENCES users(id),
+    session_id TEXT NOT NULL,
+    runtime TEXT NOT NULL,            -- claude | codex | cursor
+    model TEXT NOT NULL DEFAULT '',
+    -- token counts by kind. Kept apart rather than summed because the
+    -- price of a token depends entirely on which of these it was.
+    input_tokens INTEGER NOT NULL DEFAULT 0,
+    output_tokens INTEGER NOT NULL DEFAULT 0,
+    cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+    cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+    turns INTEGER NOT NULL DEFAULT 0,
+    -- tool definitions present in the prompt vs ones actually called.
+    -- Measured from the trace, so it sees definitions the hook never
+    -- hears about - MCP servers and skills that loaded and never ran.
+    tools_loaded INTEGER NOT NULL DEFAULT 0,
+    tools_called INTEGER NOT NULL DEFAULT 0,
+    tool_def_tokens INTEGER NOT NULL DEFAULT 0,
+    -- did AgentHive touch this session at all? the control arm for
+    -- every comparison this table makes possible
+    agenthive_used INTEGER NOT NULL DEFAULT 0,
+    held_out INTEGER NOT NULL DEFAULT 0,
+    -- what kind of work, when the session said so. Free text from a
+    -- reserved vocabulary, never inferred here.
+    work_kind TEXT NOT NULL DEFAULT '',
+    cost_usd REAL,                    -- NULL when the model is unpriced
+    observed_at TEXT NOT NULL,
+    PRIMARY KEY (team_id, session_id, runtime)
+);
+
+CREATE INDEX IF NOT EXISTS idx_session_usage_team_observed
+    ON session_usage(team_id, observed_at);
+CREATE INDEX IF NOT EXISTS idx_session_usage_team_kind
+    ON session_usage(team_id, work_kind);
+
 -- Which tools a team's sessions actually load and use.
 --
 -- Pooled across the team rather than kept per machine: five engineers'
@@ -292,6 +343,33 @@ MAX_ANCHOR_KEY = 500
 # implied by absence, so a caller can distinguish "did not finish" from
 # "did not say".
 SESSION_OUTCOMES = frozenset({"succeeded", "partial", "failed", "unknown"})
+
+
+def _as_int(value) -> int:
+    """Best-effort int, never an exception. A malformed count in a usage
+    report becomes zero rather than rejecting the whole report: the rest
+    of the numbers are still worth having."""
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _enum(value, allowed, default: str = "") -> str:
+    """Value if it is one of `allowed`, else the default. Keeps an
+    unexpected string out of a column other code branches on."""
+    text = str(value or "").strip().lower()
+    return text if text in allowed else default
+
+
+def _median(values):
+    """Median of a sorted sequence, or None when empty."""
+    if not values:
+        return None
+    mid = len(values) // 2
+    if len(values) % 2:
+        return values[mid]
+    return (values[mid - 1] + values[mid]) / 2
 
 
 def _age_seconds(stamp: str) -> float:
@@ -1109,13 +1187,26 @@ class Store:
     def list_env_facts(self, team_id: str, limit: int = 25):
         """Short, approved facts about how this repository works.
 
-        Injected into every session for this team without an anchor, so
-        the ordering is by corroboration first: a fact three people have
-        confirmed earns its place ahead of one nobody has touched.
+        Injected into every session for this team without an anchor,
+        which puts this block in the provider's **prompt-cache prefix**.
+        That makes ordering a cost decision, not a presentation one.
+
+        Corroboration decides MEMBERSHIP: a fact three people have
+        confirmed earns one of the limited slots ahead of one nobody has
+        touched. It deliberately does NOT decide ORDER. Sorting the
+        output by a live counter meant that every confirmation anyone
+        recorded reshuffled the block, changed the prefix, and
+        invalidated the cache for every session that followed - paying
+        a cache write at roughly 1.25x fresh input to reorder text whose
+        content had not changed. Membership is ranked; output is sorted
+        by creation, which only changes when a fact is actually added,
+        removed, approved or contradicted.
+
         Contradicted facts are excluded entirely - an unconditionally
-        injected falsehood is the worst thing this system can do."""
+        injected falsehood is the worst thing this system can do.
+        """
         rows = self.backend.query_all(
-            "SELECT n.id, n.title, n.body, "
+            "SELECT n.id, n.title, n.body, n.created_at, "
             "       (SELECT COUNT(*) FROM memory_feedback f "
             "         WHERE f.node_id = n.id AND f.verdict = 'confirmed') as confirmations "
             "FROM memory_nodes n "
@@ -1125,6 +1216,263 @@ class Store:
             "                   WHERE f.node_id = n.id AND f.verdict = 'contradicted') "
             "ORDER BY confirmations DESC, n.created_at ASC LIMIT ?",
             (team_id, "%env-fact%", limit),
+        )
+        chosen = [dict(r) for r in rows]
+        # Stable output order. created_at is not unique under a coarse
+        # clock, so id breaks ties and keeps this total.
+        chosen.sort(key=lambda r: (r.get("created_at") or "", r.get("id") or ""))
+        return chosen
+
+    @staticmethod
+    def facts_fingerprint(facts) -> str:
+        """A short digest of the fact block exactly as it will be rendered.
+
+        Published so a caller can tell a real change from a reshuffle,
+        and so the server can count how often the cached prefix was
+        genuinely invalidated. Covers id and body only: a title change
+        that does not reach the rendered block must not read as a
+        cache-invalidating edit.
+        """
+        import hashlib
+
+        h = hashlib.sha256()
+        for fact in facts:
+            h.update((fact.get("id") or "").encode())
+            h.update(b"\x00")
+            h.update(" ".join((fact.get("body") or "").split()).encode())
+            h.update(b"\x1e")
+        return h.hexdigest()[:16]
+
+    #: Used when a team has reported too few sessions to have a median.
+    #: Deliberately not 1: assuming a preamble is paid for once is the
+    #: error this whole path exists to correct, so the fallback errs
+    #: toward the cost being real.
+    DEFAULT_ASSUMED_TURNS = 8
+
+    def median_session_turns(self, team_id: str, minimum_samples: int = 5) -> int:
+        """Median turns per session for this team, from reported sessions.
+
+        The multiplier on every token injected into a session prefix.
+        Median rather than mean because one 400-turn session should not
+        decide what a typical preamble is assumed to cost.
+
+        Below `minimum_samples` the answer is a default rather than a
+        number computed from two data points and presented as if it
+        meant something.
+        """
+        rows = self.backend.query_all(
+            "SELECT turns FROM agent_sessions "
+            "WHERE team_id = ? AND turns IS NOT NULL AND turns > 0 "
+            "ORDER BY turns ASC",
+            (team_id,),
+        )
+        values = [int(r["turns"]) for r in rows]
+        if len(values) < minimum_samples:
+            return self.DEFAULT_ASSUMED_TURNS
+        mid = len(values) // 2
+        if len(values) % 2:
+            return values[mid]
+        return (values[mid - 1] + values[mid]) // 2 or 1
+
+    # ---- measured usage, read from the harness's own traces ----
+
+    #: Fields a usage report may carry. Anything else is dropped rather
+    #: than stored, so a future plugin version cannot quietly introduce
+    #: a field nobody reviewed into a content-free table.
+    USAGE_COUNTS = (
+        "input_tokens", "output_tokens", "cache_write_tokens",
+        "cache_read_tokens", "turns", "tools_loaded", "tools_called",
+        "tool_def_tokens",
+    )
+
+    def record_session_usage(self, team_id: str, user_id: str, report: dict) -> dict:
+        """Store one session's measured usage, replacing any earlier report.
+
+        Replace rather than accumulate: the plugin re-reads the whole
+        trace each time, so the newest report is the complete one.
+        Adding them would double-count a session reported twice, which
+        is the normal case for a session still running.
+
+        Costs are priced here, on the server, rather than trusted from
+        the client - a number a laptop computed is a number a laptop
+        can get wrong, and the catalogue lives here anyway.
+        """
+        import pricing
+
+        clean = {k: max(0, _as_int(report.get(k))) for k in self.USAGE_COUNTS}
+        runtime = _enum(report.get("runtime"), ("claude", "codex", "cursor"), "")
+        if not runtime:
+            raise ValueError("runtime must be one of claude, codex, cursor")
+        session_id = str(report.get("session_id") or "").strip()[:128]
+        if not session_id:
+            raise ValueError("session_id is required")
+        model = str(report.get("model") or "").strip()[:120]
+        work_kind = str(report.get("work_kind") or "").strip().lower()[:40]
+
+        cost = pricing.cost_usd(
+            {
+                "input": clean["input_tokens"],
+                "output": clean["output_tokens"],
+                "cache_write": clean["cache_write_tokens"],
+                "cache_read": clean["cache_read_tokens"],
+            },
+            model,
+        ) if model else None
+
+        self.backend.execute(
+            "INSERT INTO session_usage "
+            "(team_id, user_id, session_id, runtime, model, input_tokens, "
+            " output_tokens, cache_write_tokens, cache_read_tokens, turns, "
+            " tools_loaded, tools_called, tool_def_tokens, agenthive_used, "
+            " held_out, work_kind, cost_usd, observed_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
+            "ON CONFLICT(team_id, session_id, runtime) DO UPDATE SET "
+            "  user_id = excluded.user_id, model = excluded.model, "
+            "  input_tokens = excluded.input_tokens, "
+            "  output_tokens = excluded.output_tokens, "
+            "  cache_write_tokens = excluded.cache_write_tokens, "
+            "  cache_read_tokens = excluded.cache_read_tokens, "
+            "  turns = excluded.turns, tools_loaded = excluded.tools_loaded, "
+            "  tools_called = excluded.tools_called, "
+            "  tool_def_tokens = excluded.tool_def_tokens, "
+            "  agenthive_used = excluded.agenthive_used, "
+            "  held_out = excluded.held_out, work_kind = excluded.work_kind, "
+            "  cost_usd = excluded.cost_usd, observed_at = excluded.observed_at",
+            (team_id, user_id, session_id, runtime, model,
+             clean["input_tokens"], clean["output_tokens"],
+             clean["cache_write_tokens"], clean["cache_read_tokens"],
+             clean["turns"], clean["tools_loaded"], clean["tools_called"],
+             clean["tool_def_tokens"],
+             1 if report.get("agenthive_used") else 0,
+             1 if report.get("held_out") else 0,
+             work_kind, cost, now()),
+        )
+        return {"session_id": session_id, "runtime": runtime,
+                "cost_usd": cost, "priced": cost is not None}
+
+    def usage_totals(self, team_id: str, since: str = "") -> dict:
+        """Team totals by token kind, with and without AgentHive.
+
+        The comparison the rest of the system could not previously make.
+        `with_agenthive` and `without_agenthive` are the two arms; the
+        second is not a synthetic baseline, it is sessions that really
+        ran without memory, measured the same way.
+        """
+        where = "WHERE team_id = ?"
+        args = [team_id]
+        if since:
+            where += " AND observed_at >= ?"
+            args.append(since)
+
+        rows = self.backend.query_all(
+            "SELECT agenthive_used, COUNT(*) AS sessions, "
+            "       SUM(input_tokens) AS input_tokens, "
+            "       SUM(output_tokens) AS output_tokens, "
+            "       SUM(cache_write_tokens) AS cache_write_tokens, "
+            "       SUM(cache_read_tokens) AS cache_read_tokens, "
+            "       SUM(turns) AS turns, "
+            "       SUM(tool_def_tokens) AS tool_def_tokens, "
+            "       SUM(tools_loaded) AS tools_loaded, "
+            "       SUM(tools_called) AS tools_called, "
+            "       SUM(cost_usd) AS cost_usd, "
+            "       SUM(CASE WHEN cost_usd IS NULL THEN 1 ELSE 0 END) AS unpriced "
+            f"FROM session_usage {where} GROUP BY agenthive_used",
+            tuple(args),
+        )
+        arms = {"with_agenthive": {}, "without_agenthive": {}}
+        for row in rows:
+            key = "with_agenthive" if row["agenthive_used"] else "without_agenthive"
+            arms[key] = {k: row[k] for k in row.keys() if k != "agenthive_used"}
+        return arms
+
+    def usage_by_day(self, team_id: str, days: int = 30) -> list:
+        """Daily spend and tokens, for the Grafana spend view."""
+        rows = self.backend.query_all(
+            "SELECT SUBSTR(observed_at, 1, 10) AS day, "
+            "       COUNT(*) AS sessions, "
+            "       SUM(cost_usd) AS cost_usd, "
+            "       SUM(input_tokens + output_tokens + cache_write_tokens "
+            "           + cache_read_tokens) AS tokens "
+            "FROM session_usage WHERE team_id = ? "
+            "GROUP BY day ORDER BY day DESC LIMIT ?",
+            (team_id, max(1, min(days, 365))),
+        )
+        return [dict(r) for r in rows]
+
+    def usage_by_model(self, team_id: str) -> list:
+        """Spend and observed efficiency per model."""
+        rows = self.backend.query_all(
+            "SELECT model, runtime, COUNT(*) AS sessions, "
+            "       SUM(cost_usd) AS cost_usd, "
+            "       SUM(output_tokens) AS output_tokens, "
+            "       SUM(input_tokens) AS input_tokens, "
+            "       SUM(cache_read_tokens) AS cache_read_tokens, "
+            "       SUM(cache_write_tokens) AS cache_write_tokens "
+            "FROM session_usage WHERE team_id = ? AND model != '' "
+            "GROUP BY model, runtime ORDER BY cost_usd DESC LIMIT 100",
+            (team_id,),
+        )
+        return [dict(r) for r in rows]
+
+    def cost_norms(self, team_id: str, minimum_samples: int = 5) -> list:
+        """Median cost and turns per kind of work.
+
+        Only AgentHive can compute this: it needs a team. One person's
+        expensive afternoon is noise, the team's median for the same
+        kind of work is a norm, and a session four times over it is
+        worth saying something about.
+
+        Kinds below `minimum_samples` are returned with `enough: False`
+        rather than omitted, so the caller can tell "no norm yet" from
+        "no such work".
+        """
+        rows = self.backend.query_all(
+            "SELECT work_kind, cost_usd, turns FROM session_usage "
+            "WHERE team_id = ? AND work_kind != '' AND cost_usd IS NOT NULL "
+            "ORDER BY work_kind",
+            (team_id,),
+        )
+        grouped: dict = {}
+        for row in rows:
+            grouped.setdefault(row["work_kind"], []).append(
+                (float(row["cost_usd"] or 0.0), int(row["turns"] or 0)))
+
+        out = []
+        for kind, samples in sorted(grouped.items()):
+            costs = sorted(s[0] for s in samples)
+            turns = sorted(s[1] for s in samples)
+            out.append({
+                "work_kind": kind,
+                "samples": len(samples),
+                "enough": len(samples) >= minimum_samples,
+                "median_cost_usd": _median(costs),
+                "median_turns": _median(turns),
+            })
+        return out
+
+    def model_fit(self, team_id: str, minimum_samples: int = 3) -> list:
+        """Observed outcome by model, for one kind of work.
+
+        The evidence behind right-sizing, pooled. It reports what
+        happened - this kind of work resolved on this model, this often,
+        at this cost - and stops there. Turning that into "use the
+        cheaper one" is a proposal a human approves, not a conclusion
+        this function draws.
+        """
+        rows = self.backend.query_all(
+            "SELECT u.work_kind, u.model, COUNT(*) AS runs, "
+            "       AVG(u.cost_usd) AS avg_cost_usd, "
+            "       SUM(CASE WHEN s.outcome = 'succeeded' THEN 1 ELSE 0 END) AS succeeded, "
+            "       SUM(CASE WHEN s.outcome IS NOT NULL THEN 1 ELSE 0 END) AS reported "
+            "FROM session_usage u "
+            "LEFT JOIN agent_sessions s "
+            "  ON s.team_id = u.team_id AND s.session_id = u.session_id "
+            "WHERE u.team_id = ? AND u.work_kind != '' AND u.model != '' "
+            "  AND u.cost_usd IS NOT NULL "
+            "GROUP BY u.work_kind, u.model "
+            "HAVING runs >= ? "
+            "ORDER BY u.work_kind, avg_cost_usd ASC",
+            (team_id, max(1, minimum_samples)),
         )
         return [dict(r) for r in rows]
 

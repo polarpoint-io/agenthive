@@ -476,3 +476,58 @@ A holdout answers "does this help us". It does not answer "does this
 help anyone", and nothing in a production deployment can. That needs a
 benchmark — the same tasks run with and without, repeated — which is
 what `experiments/` is for.
+
+
+## Cost, as distinct from tokens
+
+Everything above counts tokens. These price them. A cache read costs
+about a tenth of fresh input and a cache write about a quarter more, so
+a change that cuts the token count can raise the bill.
+
+| Metric | Meaning |
+|---|---|
+| `agenthive_cost_injected_usd_total{kind}` | Dollars of context put into agent windows, split by token kind. |
+| `agenthive_cost_avoided_usd_total` | Dollars of work memory replaced. |
+| `agenthive_prefix_cost_usd_total` | What session-start injection really cost, counting the cache re-read on every turn after the first. |
+| `agenthive_prefix_turn_multiplier` | How many times over a preamble was charged. The gap between this and 1.0 is the error that was in every earlier saving figure. |
+| `agenthive_facts_prefix_changed_total` | Times the injected fact block changed. Each change invalidates the cached prefix for every session that follows. |
+| `agenthive_unpriced_records_total{reason}` | Usage naming a model the catalogue does not know. Absent from every figure above, so a rising rate means the dollar numbers understate reality. |
+
+The only saving figure denominated in money:
+
+```promql
+increase(agenthive_cost_avoided_usd_total[24h])
+  - sum(increase(agenthive_cost_injected_usd_total[24h]))
+```
+
+It is allowed to come out negative.
+
+## Measured usage, from outside
+
+Reported by the plugin from the harness's own transcripts, not observed
+by AgentHive about itself. `arm` is the comparison that matters.
+
+| Metric | Meaning |
+|---|---|
+| `agenthive_measured_tokens_total{kind,arm}` | Tokens the provider actually billed. |
+| `agenthive_measured_cost_usd_total{arm}` | Estimated dollars actually spent, by arm. |
+| `agenthive_measured_sessions_total{runtime,arm}` | Denominator for every per-session figure. |
+| `agenthive_measured_session_cost_usd{arm}` | Distribution, which matters more than the mean. |
+| `agenthive_tool_definition_tokens_total{called}` | Definition tokens carried in prompts, split by whether the tool was ever called. The uncalled share is billed on every request for nothing. |
+
+## Findable titles
+
+| Metric | Meaning |
+|---|---|
+| `agenthive_title_quality_score` | How findable each written title was, 0-100. Retrieval matches titles and nothing else, so this is the best single predictor of whether a note will ever be served. |
+| `agenthive_unfindable_titles_total` | Writes refused because retrieval could never have matched the title. |
+
+A graph full of low scores explains a graph that feels useless.
+
+## Renamed in 1.13
+
+`agenthive_cache_hits_total` and `agenthive_cache_misses_total` became
+`agenthive_retrieval_cache_*`. They describe AgentHive's own response
+cache, and the old names read as though they described the provider's
+prompt cache - a different thing on a different cost scale. The old
+names are still emitted and will be removed in 2.0.

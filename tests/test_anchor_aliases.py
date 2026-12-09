@@ -172,7 +172,7 @@ def test_deleting_an_alias_restores_the_previous_behaviour(live_server, client_l
 def test_aliases_are_admin_only(live_server, client_lib):
     """It changes what retrieval returns for everyone on the team."""
     c, team, _ = _team(client_lib, live_server)
-    node = _approved(c, "A note")
+    node = _approved(c, "Kafka consumer rebalance")
     member = c.create_user("alice", role="member")
     mc = client_lib.TeamMemoryClient(live_server, member["token"], team["id"])
     with pytest.raises(RuntimeError, match="403"):
@@ -235,7 +235,7 @@ def test_an_absurd_anchor_is_refused_rather_than_cut_down(live_server, client_li
     """An explicit error beats an alias that looks saved and never
     fires."""
     c, _, _ = _team(client_lib, live_server)
-    node = _approved(c, "Some note")
+    node = _approved(c, "Kafka consumer rebalance")
     with pytest.raises(RuntimeError):
         c.create_alias("x" * 600, node["id"])
 

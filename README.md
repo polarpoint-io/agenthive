@@ -18,6 +18,8 @@ the concept/reference doc; that one is the "do this, in this order" doc.
 [What it actually does](#what-it-actually-does) ·
 [Where the savings come from](#where-the-savings-actually-come-from) ·
 [Progressive disclosure](#progressive-disclosure) ·
+[What a session costs](#what-a-session-actually-costs) ·
+[Findable titles](#findable-titles) ·
 [Reserved tags](#reserved-tags) ·
 [Withholding content](#withholding-content-from-a-memory-node)
 
@@ -31,6 +33,7 @@ the concept/reference doc; that one is the "do this, in this order" doc.
 **Evidence**
 [Does any of this help?](#does-any-of-this-help) ·
 [The holdout](#correlation-until-you-run-a-holdout) ·
+[Measured usage](#measured-usage-numbers-agenthive-did-not-produce-about-itself) ·
 [Metrics](#metrics-does-this-actually-reduce-token-usage-and-get-reused) ·
 [Tracing](#tracing-what-actually-happened-for-this-call)
 
@@ -522,6 +525,69 @@ returning nothing.
 separately, so "aliases are paying off" stays distinguishable from
 "titles got better".
 
+## What a session actually costs
+
+AgentHive used to count tokens and call the difference a saving. Tokens
+are not money: a cache read costs about a tenth of fresh input and a
+cache write about a quarter more, so the same token count can be either
+a saving or an increase. `pricing.py` holds provider-scoped,
+effective-dated rates per token kind, and the cost counters price what
+the token counters total.
+
+Two corrections fell out of doing that, and both were making earlier
+numbers look better than they were.
+
+**A session preamble is charged per turn, not once.** Environment facts
+land in the provider's prompt-cache prefix, so they are written once and
+re-read on every turn after. A 400-token preamble in a fifty-turn
+session is charged about six times over. `agenthive_prefix_cost_usd_total`
+prices it properly and `agenthive_prefix_turn_multiplier` publishes how
+large the old error was.
+
+**The fact block used to reshuffle itself.** It was ordered by live
+corroboration count, so any confirmation reordered it, changed the
+cached prefix, and cost a cache write for every session that followed.
+Corroboration still decides which facts make the cut; it no longer
+decides what order they appear in.
+
+```promql
+increase(agenthive_cost_avoided_usd_total[24h])
+  - sum(increase(agenthive_cost_injected_usd_total[24h]))
+```
+
+That is the saving, in money. It is allowed to come out negative.
+
+## Measured usage: numbers AgentHive did not produce about itself
+
+Every other figure here is AgentHive reporting on its own behaviour
+against a baseline it chose. The plugin now reads the harness's own
+transcripts - read-only, content-free - and posts them:
+
+```
+POST /teams/{team_id}/usage      one or many sessions   [member]
+GET  /teams/{team_id}/usage      totals by arm, day, model
+GET  /teams/{team_id}/cost-norms median cost and turns per kind of work
+GET  /teams/{team_id}/model-fit  observed outcome by model, plus proposals
+```
+
+`with_agenthive` against `without_agenthive` are both real sessions,
+measured the same way, by something with no stake in the answer. Run
+`agenthive usage --dry-run` on a machine that has been doing real work
+to see what it would send.
+
+## Findable titles
+
+Retrieval matches an anchor against node **titles**, as whole-word
+tokens, and never searches the body. A note's whole chance of being
+served rests on its title, and until 1.13 nothing checked titles at all
+- so a note called "Session summary" passed every guard, cost a reviewer
+their attention, and was then never served to anybody.
+
+Writes whose titles retrieval could never match are now refused, with a
+reason and a suggestion. Set `AGENTHIVE_REJECT_UNFINDABLE_TITLES=false`
+to warn instead. This is on by default because the failure it prevents
+is silent: nothing downstream ever reports that a note is unreachable.
+
 ## Reserved tags
 
 Tags are free-form, but four names carry meaning: `decision`, `bugfix`,
@@ -1005,6 +1071,7 @@ flagged as gaps at some point and are closed now - see `ADR.md`.
 - `tracing.py` - OpenTelemetry distributed tracing, off by default (see `ONBOARDING.md`/`OTEL_EXPORTER_OTLP_ENDPOINT`/`AGENTHIVE_TRACING_CONSOLE`)
 - `oidc.py` - Azure AD (Microsoft Entra ID) login for the review UI, humans only - PKCE, JWKS verification, off unless `AGENTHIVE_AZURE_*` is set
 - `db.py` - storage layer: SQLite and Postgres backends behind one schema, plus the access log behind reuse metrics
+- `pricing.py` - provider-scoped, effective-dated token prices by kind, and what a session-start injection really costs once the per-turn cache re-read is counted
 - `retrieval.py` - the traversal algorithm, scoped to team + approved-only, plus the index projection and anchor-alias resolution behind progressive disclosure
 - `governance.py` - the reserved tag vocabulary, `<private>` redaction, and the fact-length cap applied before anything is written
 - `insights.py` - everything the graph concludes about its own use: gap ranking, alias candidates, link suggestion, tier proposals, staleness, rule mining, review triage, holdout comparison, and tool pruning. Proposals only; nothing here applies itself

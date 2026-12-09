@@ -210,6 +210,13 @@ ROUTES = [
     (re.compile(r"^/teams/(?P<team_id>[\w-]+)/disputed$"), "GET", "disputed", "admin"),
     (re.compile(r"^/teams/(?P<team_id>[\w-]+)/facts$"), "GET", "facts", "member"),
     (re.compile(r"^/teams/(?P<team_id>[\w-]+)/tool-usage$"), "POST", "tool_usage", "member"),
+    # Measured usage, read from the harness's own traces by the plugin.
+    # The only numbers in this system AgentHive did not produce about
+    # itself, which is exactly what makes them worth having.
+    (re.compile(r"^/teams/(?P<team_id>[\w-]+)/usage$"), "POST", "record_usage", "member"),
+    (re.compile(r"^/teams/(?P<team_id>[\w-]+)/usage$"), "GET", "usage_summary", "member"),
+    (re.compile(r"^/teams/(?P<team_id>[\w-]+)/cost-norms$"), "GET", "cost_norms", "member"),
+    (re.compile(r"^/teams/(?P<team_id>[\w-]+)/model-fit$"), "GET", "model_fit", "member"),
     (re.compile(r"^/teams/(?P<team_id>[\w-]+)/tool-pruning$"), "GET", "tool_pruning", "member"),
     (re.compile(r"^/teams/(?P<team_id>[\w-]+)/evidence$"), "GET", "evidence", "member"),
     (re.compile(r"^/teams/(?P<team_id>[\w-]+)/sessions/unverified$"), "GET", "unverified", "member"),
@@ -224,6 +231,22 @@ ROUTES = [
     (re.compile(r"^/teams/(?P<team_id>[\w-]+)/suggestions/rules$"), "GET", "suggest_rules", "admin"),
     (re.compile(r"^/teams/(?P<team_id>[\w-]+)/tiers/apply$"), "POST", "apply_tiers", "admin"),
 ]
+
+
+def _positive_int(raw, default: int) -> int:
+    """First value of a query parameter as a positive int, or the default.
+
+    Query parsing hands back lists; a caller sending `?turns=abc` gets
+    the default rather than an error, because a bad hint on a metrics
+    label is not worth failing a session-start call over.
+    """
+    if isinstance(raw, (list, tuple)):
+        raw = raw[0] if raw else None
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return default
+    return value if value > 0 else default
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -646,6 +669,24 @@ class Handler(BaseHTTPRequestHandler):
                 f"it is capped at {governance.MAX_FACT_CHARS} characters. This is "
                 f"{len(body['body'].strip())}. Log it as an ordinary note instead - "
                 "it will still be reachable by anchor.")
+        # Retrieval matches titles and nothing else, so a title nobody
+        # would type is a note nobody will ever be served. Refusing it
+        # here - while the author is still present and knows what the
+        # note was about - costs one retry. Letting it through costs a
+        # reviewer's attention now and produces a node that is dead
+        # weight forever, which is most of why a full graph can still
+        # feel useless.
+        quality = governance.title_quality(body["title"])
+        if not quality["findable"] and CONFIG.reject_unfindable_titles:
+            raise ValueError(
+                "this title cannot be found by retrieval. "
+                + " ".join(quality["reasons"])
+                + (f" Something like '{quality['suggestion']}' would work."
+                   if quality["suggestion"] else "")
+                + " (Set AGENTHIVE_REJECT_UNFINDABLE_TITLES=false to warn "
+                  "instead of refusing.)")
+        metrics.record_title_quality(quality)
+
         clean_title, t_stripped = governance.strip_private(body["title"])
         clean_body, b_stripped = governance.strip_private(body["body"])
         stripped = t_stripped + b_stripped
@@ -1006,8 +1047,33 @@ class Handler(BaseHTTPRequestHandler):
         is capped hard and excludes anything contradicted."""
         facts = STORE.list_env_facts(params["team_id"])
         total = sum(len(f["body"]) for f in facts)
-        metrics.record_facts_served(len(facts), total // 4)
-        self._send(200, {"facts": facts, "approx_tokens": total // 4})
+        tokens = total // 4
+        fingerprint = STORE.facts_fingerprint(facts)
+
+        # This block lands in the provider's prompt-cache prefix, so its
+        # real cost is one cache write plus a read on every later turn -
+        # several times the naive token count. Price it against the
+        # team's observed median session length rather than pretending
+        # it is paid for once. `turns` lets a caller that knows better
+        # say so.
+        turns = _positive_int(query.get("turns"), STORE.median_session_turns(
+            params["team_id"]))
+        model = (query.get("model") or [""])[0] if isinstance(
+            query.get("model"), list) else (query.get("model") or "")
+        if model:
+            metrics.record_prefix_cost(tokens, turns, str(model))
+
+        metrics.record_facts_served(len(facts), tokens,
+                                     fingerprint=fingerprint)
+        self._send(200, {
+            "facts": facts,
+            "approx_tokens": tokens,
+            # Stable across calls while the facts themselves are
+            # unchanged, so a client can skip re-sending an identical
+            # preamble and keep its cached prefix warm.
+            "fingerprint": fingerprint,
+            "assumed_turns": turns,
+        })
         return 200
 
     def h_tool_usage(self, params, query, user):
@@ -1028,6 +1094,78 @@ class Handler(BaseHTTPRequestHandler):
                                      used=str(tool) in used,
                                      session_id=body.get("session_id", ""))
         self._send(200, {"recorded": len(loaded), "used": len(used)})
+        return 200
+
+    def h_record_usage(self, params, query, user):
+        """One session's measured usage, from the plugin's trace reader.
+
+        Accepts a report, never a conclusion: counts, a model name, a
+        runtime, and whether AgentHive was involved. No prompt text, no
+        paths, no titles - the plugin strips those before sending and
+        the store drops any field not on its allowlist, so a newer
+        plugin cannot widen what is stored without a change here too.
+
+        Costs are computed server-side from the price catalogue rather
+        than accepted from the client.
+        """
+        body = self._body()
+        reports = body.get("sessions")
+        if reports is None:
+            reports = [body]
+        if not isinstance(reports, list):
+            raise ValueError("sessions must be a list")
+        if len(reports) > 100:
+            raise ValueError("at most 100 sessions per report")
+
+        stored, unpriced = [], 0
+        for report in reports:
+            if not isinstance(report, dict):
+                raise ValueError("each session must be an object")
+            result = STORE.record_session_usage(
+                params["team_id"], user["id"], report)
+            if not result["priced"]:
+                unpriced += 1
+            stored.append(result)
+            metrics.record_measured_usage(report, result["cost_usd"])
+
+        self._send(200, {"stored": len(stored), "unpriced": unpriced,
+                          "sessions": stored})
+        return 200
+
+    def h_usage_summary(self, params, query, user):
+        """Measured spend for this team, by arm, day and model.
+
+        `with_agenthive` against `without_agenthive` is the comparison
+        the evidence endpoint could only ever approximate: both arms
+        are real sessions, measured the same way, by something with no
+        stake in the result.
+        """
+        team_id = params["team_id"]
+        self._send(200, {
+            "arms": STORE.usage_totals(team_id),
+            "by_day": STORE.usage_by_day(team_id),
+            "by_model": STORE.usage_by_model(team_id),
+        })
+        return 200
+
+    def h_cost_norms(self, params, query, user):
+        """Median cost and turns per kind of work, pooled across the team."""
+        norms = STORE.cost_norms(params["team_id"])
+        self._send(200, {"norms": norms,
+                          "established": [n for n in norms if n["enough"]]})
+        return 200
+
+    def h_model_fit(self, params, query, user):
+        """What each model actually did, per kind of work.
+
+        Evidence, not a recommendation. A cheaper model resolving the
+        same work as often is a fact worth writing down; deciding to
+        switch is a proposal somebody approves.
+        """
+        rows = STORE.model_fit(params["team_id"])
+        proposals = insights.propose_right_sizing(rows)
+        metrics.record_proposals("model_fit", len(proposals))
+        self._send(200, {"observed": rows, "proposals": proposals})
         return 200
 
     def h_tool_pruning(self, params, query, user):

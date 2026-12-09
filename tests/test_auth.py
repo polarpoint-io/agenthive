@@ -74,13 +74,13 @@ def test_member_cannot_approve_but_can_log_and_retrieve(live_server, client_lib)
     member = admin_c.create_user("engineer", role="member")
     member_c = client_lib.TeamMemoryClient(live_server, member["token"], team["id"])
 
-    node = member_c.log_session(title="Note", body="body")
+    node = member_c.log_session(title="Redis eviction policy", body="body")
     with pytest.raises(RuntimeError, match="403"):
         member_c.approve(node["id"])
 
     # admin can approve it
     admin_c.approve(node["id"])
-    result = member_c.retrieve_context("Note")
+    result = member_c.retrieve_context("Redis eviction policy")
     assert result["neighborhood_count"] == 1
 
 

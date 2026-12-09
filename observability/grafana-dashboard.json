@@ -8,37 +8,72 @@
       "pluginId": "prometheus"
     }
   ],
-  "title": "AgentHive - shared memory impact",
-  "description": "Token reduction, cache reuse across teammates, and graph growth over time. See observability/README.md for what each panel proves and why.",
+  "title": "AgentHive - cost, memory and evidence",
+  "description": "Two halves. The original panels are what AgentHive observed about itself. The Spend, Preamble, Tools and Efficiency rows are measured from the harnesses' own transcripts by the plugin, which has no stake in the answer. Where the two disagree, believe the second.",
   "schemaVersion": 39,
   "version": 1,
   "editable": true,
   "timezone": "browser",
-  "time": { "from": "now-7d", "to": "now" },
+  "time": {
+    "from": "now-7d",
+    "to": "now"
+  },
   "refresh": "1m",
-  "tags": ["agenthive"],
+  "tags": [
+    "agenthive"
+  ],
   "panels": [
     {
       "id": 1,
       "title": "Tokens avoided (cumulative)",
       "type": "stat",
-      "gridPos": { "h": 6, "w": 8, "x": 0, "y": 0 },
-      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "gridPos": {
+        "h": 6,
+        "w": 8,
+        "x": 0,
+        "y": 0
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
       "targets": [
-        { "expr": "agenthive_tokens_avoided_total", "legendFormat": "tokens avoided" }
+        {
+          "expr": "agenthive_tokens_avoided_total",
+          "legendFormat": "tokens avoided"
+        }
       ],
-      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
       "description": "Running total of (full-team tokens - what was actually returned) for retrievals that returned at least one note. An empty result does not increment this: nothing was served, so nothing was avoided. This is scoped context versus a full-graph dump, not an LLM bill."
     },
     {
       "id": 2,
       "title": "Tokens served vs. tokens avoided",
       "type": "timeseries",
-      "gridPos": { "h": 8, "w": 16, "x": 8, "y": 0 },
-      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "gridPos": {
+        "h": 8,
+        "w": 16,
+        "x": 8,
+        "y": 0
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
       "targets": [
-        { "expr": "rate(agenthive_tokens_served_total[15m])", "legendFormat": "served" },
-        { "expr": "rate(agenthive_tokens_avoided_total[15m])", "legendFormat": "avoided" }
+        {
+          "expr": "rate(agenthive_tokens_served_total[15m])",
+          "legendFormat": "served"
+        },
+        {
+          "expr": "rate(agenthive_tokens_avoided_total[15m])",
+          "legendFormat": "avoided"
+        }
       ],
       "description": "If the gap between 'served' and 'avoided' widens over time, bounded retrieval is scaling better than a full-context dump would as the graph grows."
     },
@@ -46,41 +81,85 @@
       "id": 3,
       "title": "Average retrieval reduction %",
       "type": "stat",
-      "gridPos": { "h": 6, "w": 8, "x": 0, "y": 6 },
-      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "gridPos": {
+        "h": 6,
+        "w": 8,
+        "x": 0,
+        "y": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
       "targets": [
         {
           "expr": "sum(rate(agenthive_retrieval_reduction_pct_sum[1h])) / sum(rate(agenthive_retrieval_reduction_pct_count[1h]))",
           "legendFormat": "avg reduction %"
         }
       ],
-      "fieldConfig": { "defaults": { "unit": "percent", "max": 100, "min": 0 }, "overrides": [] },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "max": 100,
+          "min": 0
+        },
+        "overrides": []
+      },
       "description": "Average reduction_pct on retrievals that returned a note. Empty retrievals are excluded. A figure near 100% from misses used to mean the opposite of a saving."
     },
     {
       "id": 4,
       "title": "Cache hit rate",
       "type": "timeseries",
-      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 12 },
-      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 8,
+        "y": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
       "targets": [
         {
           "expr": "sum(rate(agenthive_cache_hits_total[15m])) / clamp_min(sum(rate(agenthive_cache_hits_total[15m])) + sum(rate(agenthive_cache_misses_total[15m])), 1)",
           "legendFormat": "hit rate"
         }
       ],
-      "fieldConfig": { "defaults": { "unit": "percentunit", "max": 1, "min": 0 }, "overrides": [] },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "max": 1,
+          "min": 0
+        },
+        "overrides": []
+      },
       "description": "A hit means the graph traversal ran once and served N agents, not N traversals."
     },
     {
       "id": 5,
       "title": "Cross-teammate cache hits (proof of shared reuse)",
       "type": "timeseries",
-      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 12 },
-      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 16
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
       "targets": [
-        { "expr": "rate(agenthive_cross_user_cache_hits_total[15m])", "legendFormat": "cross-user hits/s" },
-        { "expr": "rate(agenthive_cache_hits_total[15m])", "legendFormat": "all hits/s" }
+        {
+          "expr": "rate(agenthive_cross_user_cache_hits_total[15m])",
+          "legendFormat": "cross-user hits/s"
+        },
+        {
+          "expr": "rate(agenthive_cache_hits_total[15m])",
+          "legendFormat": "all hits/s"
+        }
       ],
       "description": "A cross-user hit is a DIFFERENT teammate's session being served context someone else's session already pulled - direct evidence the graph is acting as shared memory, not N private copies."
     },
@@ -88,10 +167,21 @@
       "id": 6,
       "title": "Memory nodes by status",
       "type": "timeseries",
-      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 20 },
-      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 16
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
       "targets": [
-        { "expr": "agenthive_memory_nodes", "legendFormat": "{{status}}" }
+        {
+          "expr": "agenthive_memory_nodes",
+          "legendFormat": "{{status}}"
+        }
       ],
       "description": "Graph growth over time, split pending/approved/rejected. A healthy team's 'approved' line should climb faster than 'pending' piles up."
     },
@@ -99,12 +189,29 @@
       "id": 7,
       "title": "Auto-approved vs. manually reviewed writes",
       "type": "timeseries",
-      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 20 },
-      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 24
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
       "targets": [
-        { "expr": "rate(agenthive_memory_writes_total{status=\"auto_approved\"}[1h])", "legendFormat": "auto-approved" },
-        { "expr": "rate(agenthive_memory_reviews_total{decision=\"approved\"}[1h])", "legendFormat": "manually approved" },
-        { "expr": "rate(agenthive_memory_reviews_total{decision=\"rejected\"}[1h])", "legendFormat": "rejected" }
+        {
+          "expr": "rate(agenthive_memory_writes_total{status=\"auto_approved\"}[1h])",
+          "legendFormat": "auto-approved"
+        },
+        {
+          "expr": "rate(agenthive_memory_reviews_total{decision=\"approved\"}[1h])",
+          "legendFormat": "manually approved"
+        },
+        {
+          "expr": "rate(agenthive_memory_reviews_total{decision=\"rejected\"}[1h])",
+          "legendFormat": "rejected"
+        }
       ],
       "description": "Rising auto-approved share over time is auto-approve rules doing their job on routine memory, without loosening the gate on everything else."
     },
@@ -112,63 +219,671 @@
       "id": 8,
       "title": "Active users / teams",
       "type": "stat",
-      "gridPos": { "h": 6, "w": 8, "x": 16, "y": 6 },
-      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "gridPos": {
+        "h": 6,
+        "w": 8,
+        "x": 12,
+        "y": 24
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
       "targets": [
-        { "expr": "agenthive_active_users", "legendFormat": "users" },
-        { "expr": "agenthive_teams", "legendFormat": "teams" }
+        {
+          "expr": "agenthive_active_users",
+          "legendFormat": "users"
+        },
+        {
+          "expr": "agenthive_teams",
+          "legendFormat": "teams"
+        }
       ]
     },
     {
       "id": 9,
       "title": "HTTP request rate by route",
       "type": "timeseries",
-      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 28 },
-      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 32
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
       "targets": [
-        { "expr": "sum by (route) (rate(agenthive_http_requests_total[5m]))", "legendFormat": "{{route}}" }
+        {
+          "expr": "sum by (route) (rate(agenthive_http_requests_total[5m]))",
+          "legendFormat": "{{route}}"
+        }
       ]
     },
     {
       "id": 10,
       "title": "p95 request latency by route",
       "type": "timeseries",
-      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 28 },
-      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 32
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
       "targets": [
         {
           "expr": "histogram_quantile(0.95, sum by (le, route) (rate(agenthive_http_request_duration_seconds_bucket[5m])))",
           "legendFormat": "{{route}}"
         }
       ],
-      "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] }
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      }
     },
     {
       "id": 11,
       "title": "Anchor hit rate",
       "type": "timeseries",
-      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 36 },
-      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 40
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
       "targets": [
         {
           "expr": "sum(rate(agenthive_retrieval_hits_total[15m])) / clamp_min(sum(rate(agenthive_retrieval_hits_total[15m])) + sum(rate(agenthive_retrieval_empty_total[15m])), 1)",
           "legendFormat": "hit rate"
         }
       ],
-      "fieldConfig": { "defaults": { "unit": "percentunit", "max": 1, "min": 0 }, "overrides": [] },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "max": 1,
+          "min": 0
+        },
+        "overrides": []
+      },
       "description": "Share of retrieve_context calls that returned a note. This is not the retrieval cache hit rate. A low rate means anchors are missing approved titles; the review UI lists those anchors per team."
     },
     {
       "id": 12,
       "title": "Retrievals that returned a note vs. empty",
       "type": "timeseries",
-      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 36 },
-      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 40
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
       "targets": [
-        { "expr": "rate(agenthive_retrieval_hits_total[15m])", "legendFormat": "returned a note" },
-        { "expr": "rate(agenthive_retrieval_empty_total[15m])", "legendFormat": "empty" }
+        {
+          "expr": "rate(agenthive_retrieval_hits_total[15m])",
+          "legendFormat": "returned a note"
+        },
+        {
+          "expr": "rate(agenthive_retrieval_empty_total[15m])",
+          "legendFormat": "empty"
+        }
       ],
       "description": "Empty calls matched no approved title. They do not add to tokens avoided."
+    },
+    {
+      "id": 13,
+      "type": "row",
+      "title": "Spend - what this actually cost",
+      "description": "Measured from the harness's own transcripts by the plugin, not from anything AgentHive observed about itself. Costs are estimates at public list prices.",
+      "collapsed": false,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 49
+      },
+      "panels": []
+    },
+    {
+      "id": 14,
+      "type": "timeseries",
+      "title": "Measured spend per day, by arm",
+      "description": "Real sessions, split by whether AgentHive was involved. The gap between the two lines is the entire claim this project makes, and it is allowed to come out the wrong way.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 50
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {},
+          "unit": "currencyUSD"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "sum by (arm) (increase(agenthive_measured_cost_usd_total[1d]))",
+          "legendFormat": "{{arm}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 15,
+      "type": "timeseries",
+      "title": "Cost per session, by arm",
+      "description": "Mean cost per measured session. Watch this rather than the total: total spend rising because the team ran more sessions is not the same as AgentHive making each one dearer.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 50
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {},
+          "unit": "currencyUSD"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "sum by (arm) (increase(agenthive_measured_cost_usd_total[1d]))\n  / clamp_min(sum by (arm) (increase(agenthive_measured_sessions_total[1d])), 1)",
+          "legendFormat": "{{arm}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 16,
+      "type": "timeseries",
+      "title": "Where the money goes, by token kind",
+      "description": "6% of tokens can be 55% of the bill. Cache writes cost more than fresh input and cache reads a fraction of it, so a token count without this breakdown says nothing about cost.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 58
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {},
+          "unit": "currencyUSD"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "sum by (kind) (increase(agenthive_cost_injected_usd_total[1d]))",
+          "legendFormat": "{{kind}}",
+          "refId": "A"
+        }
+      ],
+      "stacking": {
+        "mode": "normal"
+      }
+    },
+    {
+      "id": 17,
+      "type": "stat",
+      "title": "Net saving, in money",
+      "description": "cost_avoided - cost_injected. The only saving figure denominated in currency rather than tokens. Negative means AgentHive is costing this team money, which is a thing this dashboard is built to be able to say.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 58
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {},
+          "unit": "currencyUSD"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "increase(agenthive_cost_avoided_usd_total[24h])\n  - sum(increase(agenthive_cost_injected_usd_total[24h]))",
+          "legendFormat": "net 24h",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 18,
+      "type": "row",
+      "title": "Session preamble - the cost nobody was counting",
+      "description": "Context injected at session start lands in the provider's prompt-cache prefix. It is not paid for once: it is written to cache once and re-read on every turn after.",
+      "collapsed": false,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 66
+      },
+      "panels": []
+    },
+    {
+      "id": 19,
+      "type": "timeseries",
+      "title": "What the preamble really cost vs. counted once",
+      "description": "The upper line prices the session-start injection over the turns it was actually re-read; the lower one is the same tokens charged once, which is what fact_tokens_total implies. The gap is the error that was in every saving figure before this existed.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 67
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {},
+          "unit": "currencyUSD"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "increase(agenthive_prefix_cost_usd_total[1d])",
+          "legendFormat": "actually charged",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "increase(agenthive_prefix_cost_usd_total[1d])\n  / clamp_min(histogram_quantile(0.5, sum by (le) (rate(agenthive_prefix_turn_multiplier_bucket[1d]))), 1)",
+          "legendFormat": "if charged once",
+          "refId": "B"
+        }
+      ]
+    },
+    {
+      "id": 20,
+      "type": "timeseries",
+      "title": "Preamble charge multiplier",
+      "description": "Median times over that a session-start injection was charged. 1.0 would mean preambles are free after the first turn. They are not, and this is how far from free.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 67
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {}
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "histogram_quantile(0.5, sum by (le) (rate(agenthive_prefix_turn_multiplier_bucket[1d])))",
+          "legendFormat": "median",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "histogram_quantile(0.9, sum by (le) (rate(agenthive_prefix_turn_multiplier_bucket[1d])))",
+          "legendFormat": "p90",
+          "refId": "B"
+        }
+      ]
+    },
+    {
+      "id": 21,
+      "type": "timeseries",
+      "title": "Fact block reshuffles",
+      "description": "Each change to the injected fact block invalidates the cached prefix for every session that follows. A rate well above the rate facts are actually edited means the block is reordering itself and charging the team for the privilege.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 75
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {}
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "increase(agenthive_facts_prefix_changed_total[1d])",
+          "legendFormat": "prefix changed",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "increase(agenthive_facts_served_total[1d])",
+          "legendFormat": "injections",
+          "refId": "B"
+        }
+      ]
+    },
+    {
+      "id": 22,
+      "type": "row",
+      "title": "Tools - the standing charge",
+      "description": "Tool definitions are sent with every request of every session whether or not anything calls them.",
+      "collapsed": false,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 83
+      },
+      "panels": []
+    },
+    {
+      "id": 23,
+      "type": "timeseries",
+      "title": "Tool-definition tokens, called vs never called",
+      "description": "The uncalled share is a tax paid on every turn for nothing. This is measured from the transcript, so it sees definitions the hook never hears about - MCP servers and skills that loaded and never ran.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 84
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {}
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "sum by (called) (increase(agenthive_tool_definition_tokens_total[1d]))",
+          "legendFormat": "called={{called}}",
+          "refId": "A"
+        }
+      ],
+      "stacking": {
+        "mode": "normal"
+      }
+    },
+    {
+      "id": 24,
+      "type": "stat",
+      "title": "Share of definition tokens never used",
+      "description": "Above about a third, pruning is the cheapest change available to this team. agenthive toolprune apply proposes the list.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 84
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {},
+          "unit": "percentunit"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "increase(agenthive_tool_definition_tokens_total{called=\"no\"}[1d])\n  / clamp_min(sum(increase(agenthive_tool_definition_tokens_total[1d])), 1)",
+          "legendFormat": "unused share",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 25,
+      "type": "row",
+      "title": "Efficiency - is this getting better per pound spent?",
+      "description": "Mechanical ratios over measured usage. None of them judges answer quality; they measure effort.",
+      "collapsed": false,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 92
+      },
+      "panels": []
+    },
+    {
+      "id": 26,
+      "type": "timeseries",
+      "title": "Output per dollar",
+      "description": "Output tokens per dollar, by arm. Higher is better. The cleanest single read on whether the team is getting more for the same money.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 93
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {}
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "sum by (arm) (increase(agenthive_measured_tokens_total{kind=\"output\"}[1d]))\n  / clamp_min(sum by (arm) (increase(agenthive_measured_cost_usd_total[1d])), 0.01)",
+          "legendFormat": "{{arm}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 27,
+      "type": "timeseries",
+      "title": "Context load",
+      "description": "Input tokens per output token. Lower is better. Memory that is working shows up here as less context needed per unit of work - and memory that is merely adding to the prompt shows up as more.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 93
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {}
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "sum by (arm) (increase(agenthive_measured_tokens_total{kind=~\"input|cache_read|cache_write\"}[1d]))\n  / clamp_min(sum by (arm) (increase(agenthive_measured_tokens_total{kind=\"output\"}[1d])), 1)",
+          "legendFormat": "{{arm}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 28,
+      "type": "timeseries",
+      "title": "Cache hit ratio",
+      "description": "Cache reads as a share of all input. Higher is better and cheaper. A fall here right after a memory change usually means the change altered the cached prefix.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 101
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {},
+          "unit": "percentunit"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "sum(increase(agenthive_measured_tokens_total{kind=\"cache_read\"}[1d]))\n  / clamp_min(sum(increase(agenthive_measured_tokens_total{kind=~\"input|cache_read|cache_write\"}[1d])), 1)",
+          "legendFormat": "cache read share",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 29,
+      "type": "timeseries",
+      "title": "Unpriced records",
+      "description": "Usage naming a model the catalogue does not know. These are absent from every cost figure above, so a rising rate here means the dollar numbers understate reality - it is not a saving.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 101
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {}
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "sum by (reason) (increase(agenthive_unpriced_records_total[1d]))",
+          "legendFormat": "{{reason}}",
+          "refId": "A"
+        }
+      ]
     }
   ]
 }

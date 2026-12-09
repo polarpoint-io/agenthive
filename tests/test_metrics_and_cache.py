@@ -23,7 +23,7 @@ def test_metrics_endpoint_is_prometheus_text(live_server):
 
 def test_metrics_reflect_a_write_and_a_review(live_server, client_lib):
     team, c = _admin_client(live_server, client_lib)
-    node = c.log_session(title="Note", body="body")
+    node = c.log_session(title="Redis eviction policy", body="body")
     c.approve(node["id"])
 
     with urllib.request.urlopen(live_server + "/metrics") as resp:

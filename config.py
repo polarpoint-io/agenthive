@@ -70,6 +70,14 @@ class Config:
     # character count to turn it on.
     auto_reject_body_under: int = _int("AGENTHIVE_AUTO_REJECT_BODY_UNDER", 0)
 
+    # Refuse a note whose title retrieval could never match. On by
+    # default, unlike most guards here, because the failure it prevents
+    # is silent: an unfindable note is accepted, reviewed, stored, and
+    # then simply never served, so nothing downstream ever reports a
+    # problem. Set false to warn without refusing.
+    reject_unfindable_titles: bool = _bool(
+        "AGENTHIVE_REJECT_UNFINDABLE_TITLES", True)
+
     # --- the holdout ----------------------------------------------------
     # A percentage of sessions that get NO memory, so that "did memory
     # help" is a comparison rather than a correlation. Everything else

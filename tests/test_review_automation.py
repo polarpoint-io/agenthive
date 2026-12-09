@@ -163,7 +163,7 @@ def test_triage_returns_everything_it_reorders(live_server, client_lib):
     """Triage decides nothing. Every node still comes back."""
     c, _, _ = _team(client_lib, live_server)
     for i in range(4):
-        c.log_session(title=f"Note {i}", body="body")
+        c.log_session(title=f"Redis eviction policy {i}", body="body")
     assert len(c.list_pending_triaged()["pending"]) == 4
 
 

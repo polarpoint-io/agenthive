@@ -426,3 +426,93 @@ against, rather than built speculatively now.
 
 - **The plugin has never touched a live IDE.** Its logic is covered by
   offline tests; its contact with each harness is not.
+
+
+## A token is not a unit of money
+
+AgentHive counted tokens and called the difference a saving. That was
+wrong in a way that mattered: on current frontier models a cache read
+costs about a tenth of fresh input and a cache write about a quarter
+more than it, so the same token count can be a saving or an increase
+depending entirely on which kind of token it was. A layer whose whole
+job is to put context into a cached prefix sits on the expensive side
+of that ratio by default.
+
+So `pricing.py` holds provider-scoped, effective-dated rates per token
+kind, and the cost counters price what the token counters total. A model
+the catalogue does not know prices as unavailable, never as zero -
+pricing an unknown model at zero would make the saving look better the
+less AgentHive understood about what it was measuring.
+
+## A session preamble is not paid for once
+
+Environment facts are injected at session start, which puts them in the
+provider's prompt-cache prefix. They are written to cache once and then
+re-read on **every turn after**. A 400-token preamble in a fifty-turn
+session is charged roughly six times over; `fact_tokens_total` counted
+it once.
+
+Two consequences, both now implemented. `agenthive_prefix_cost_usd_total`
+prices the injection over the turns it was actually re-read, and
+`agenthive_prefix_turn_multiplier` publishes the size of the old error
+rather than quietly correcting it.
+
+And the fact block is now ordered stably. It used to be sorted by live
+corroboration count, so every confirmation anyone recorded reshuffled
+the block, changed the prefix and invalidated the cache for every
+session that followed - paying a cache write to reorder text whose
+content had not changed. Corroboration still decides **membership**; it
+no longer decides **order**.
+
+## Measurement that AgentHive did not produce about itself
+
+Every number this service had was one it generated about its own
+behaviour, scored against a baseline it chose. That is not evidence, and
+it could not answer the first honest question: what did sessions cost
+before any of this?
+
+The plugin now reads the harness's own transcripts - read-only,
+content-free - and posts counts to `POST /teams/{id}/usage`. Sessions
+where AgentHive was involved and sessions where it was not are both real,
+measured the same way, by something with no stake in the answer. Where
+those numbers and AgentHive's own disagree, believe the transcripts.
+
+Cursor is deliberately not read. It stores sessions in a SQLite state
+database whose schema is undocumented and changes between releases, and
+a reader that guessed at it would produce confident wrong numbers.
+Reporting nothing is the honest option until that format is pinned down.
+
+## A note nobody can find is worse than no note
+
+Retrieval matches an anchor against node **titles**, as whole-word
+tokens, and never searches the body. A note's entire chance of ever
+being served therefore rests on its title - and nothing checked titles.
+A note called "Session summary" passed every guard, consumed a
+reviewer's attention, and was then never served to anyone.
+
+`governance.title_quality()` scores a title for findability and
+`AGENTHIVE_REJECT_UNFINDABLE_TITLES` (on by default) refuses the
+hopeless ones. On by default, unlike most guards here, because the
+failure it prevents is silent: nothing downstream ever reports that a
+note is unreachable. Refusing costs one retry while the author is still
+present and knows what the note was about.
+
+The same reasoning applies to import. `docshape` already knew what makes
+a node retrievable and shipped with all of it switched off, which is the
+opt-in failure we had already diagnosed for progressive disclosure:
+turning on an option requires already knowing the default was wrong.
+Shaping is now the default, and `ImportOptions.legacy()` reproduces the
+old behaviour for anyone mid-migration.
+
+## Right-sizing is evidence, not a recommender
+
+The largest lever on an agent bill is not sending fewer tokens, it is
+not reaching for the dearest model by reflex. It is also the proposal
+most likely to be wrong and most expensive when it is - an engineer
+losing an afternoon to a model that cannot do the job costs far more
+than the tokens it saved.
+
+So `propose_right_sizing` requires the same kind of work, reported
+outcomes on both sides, a success rate within 95% of the dearer model's,
+and a saving over 30%; and it emits a sentence a human can read, not a
+switch anything flips.

@@ -615,3 +615,95 @@ def propose_tool_pruning(usage, min_sessions: int = PRUNE_MIN_SESSIONS,
             thin.append(entry)
     return {"prune": prune, "keep": keep, "not_yet": thin,
             "min_sessions": min_sessions, "min_users": min_users}
+
+
+# A cheaper model has to be at least this close on success rate before
+# its cost advantage is worth raising. Set deliberately high: the cost
+# of a wrong right-sizing proposal is an engineer losing an afternoon to
+# a model that cannot do the job, which is far more expensive than the
+# tokens it saved.
+RIGHT_SIZING_MIN_SUCCESS_RATIO = 0.95
+
+# And it has to be meaningfully cheaper. A 10% saving is inside the
+# noise of how these numbers are estimated.
+RIGHT_SIZING_MIN_SAVING = 0.30
+
+
+def propose_right_sizing(rows, min_success_ratio: float = RIGHT_SIZING_MIN_SUCCESS_RATIO,
+                          min_saving: float = RIGHT_SIZING_MIN_SAVING) -> list:
+    """Where a cheaper model did the same kind of work just as well.
+
+    The biggest lever on an agent bill is not sending fewer tokens, it
+    is not reaching for the most expensive model by reflex. But this is
+    the proposal most likely to be wrong and most expensive when it is,
+    so three guards apply and all three must pass:
+
+    - Both models need enough runs of the SAME kind of work. Comparing
+      a model's record on refactors against another's on incidents says
+      nothing.
+    - Both need reported outcomes. A model with no reported outcomes
+      has not been shown to work; it has been shown to be used.
+    - The cheaper model's success rate must be within
+      `min_success_ratio` of the dearer one's, and the saving must
+      clear `min_saving`.
+
+    Returns proposals, never actions. Nothing here switches a model,
+    writes a memory node, or tells an agent what to do: it produces a
+    row a human can read and, if they agree, write down as a fact.
+    """
+    by_kind: dict = {}
+    for row in rows:
+        reported = int(row.get("reported") or 0)
+        if reported <= 0:
+            continue  # used, but never shown to work
+        by_kind.setdefault(row["work_kind"], []).append({
+            "model": row["model"],
+            "runs": int(row.get("runs") or 0),
+            "avg_cost_usd": float(row.get("avg_cost_usd") or 0.0),
+            "success_rate": int(row.get("succeeded") or 0) / reported,
+            "reported": reported,
+        })
+
+    proposals = []
+    for kind, candidates in sorted(by_kind.items()):
+        if len(candidates) < 2:
+            continue
+        priced = [c for c in candidates if c["avg_cost_usd"] > 0]
+        if len(priced) < 2:
+            continue
+        priced.sort(key=lambda c: c["avg_cost_usd"])
+        cheapest, dearest = priced[0], priced[-1]
+        if cheapest["model"] == dearest["model"]:
+            continue
+
+        saving = 1.0 - (cheapest["avg_cost_usd"] / dearest["avg_cost_usd"])
+        if saving < min_saving:
+            continue
+        if dearest["success_rate"] <= 0:
+            continue
+        ratio = cheapest["success_rate"] / dearest["success_rate"]
+        if ratio < min_success_ratio:
+            continue
+
+        proposals.append({
+            "work_kind": kind,
+            "cheaper": cheapest["model"],
+            "dearer": dearest["model"],
+            "saving_pct": round(saving * 100, 1),
+            "cheaper_success_rate": round(cheapest["success_rate"], 3),
+            "dearer_success_rate": round(dearest["success_rate"], 3),
+            "cheaper_runs": cheapest["runs"],
+            "dearer_runs": dearest["runs"],
+            # Phrased as an observation a human could paste into a
+            # memory node unchanged, because that is the only route by
+            # which this becomes advice anybody acts on.
+            "suggested_fact": (
+                f"For {kind}: {cheapest['model']} succeeded on "
+                f"{round(cheapest['success_rate'] * 100)}% of "
+                f"{cheapest['reported']} reported runs against "
+                f"{dearest['model']}'s {round(dearest['success_rate'] * 100)}% "
+                f"of {dearest['reported']}, at {round(saving * 100)}% "
+                "lower average cost."
+            ),
+        })
+    return proposals

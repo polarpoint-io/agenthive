@@ -160,7 +160,7 @@ def test_feedback_cannot_cross_a_team_boundary(live_server, client_lib):
 
 def test_an_unknown_verdict_is_refused(live_server, client_lib):
     c, _, _ = _team(client_lib, live_server)
-    node = _approved(c, "A note")
+    node = _approved(c, "Kafka consumer rebalance")
     import json
     import urllib.error
     import urllib.request

@@ -9,21 +9,31 @@
     --bg:#0f1115; --panel:#161922; --panel-2:#1d2130; --border:#2a2f3d;
     --text:#e7e9ee; --muted:#8b93a7; --accent:#5b8def; --good:#3fbf6f;
     --bad:#e05a5a; --warn:#e0a95a;
+    /* Fills carry white text, so they are darker than the same colour
+       used for text on a dark background. White on the old --accent
+       measured 3.2:1 and on --good 2.4:1; both are below AA, and the
+       approve button was the worst contrast in the app. */
+    --accent-fill:#2c5fc4; --good-fill:#15733f; --bad-fill:#a8322b;
+    --focus:#8fb4ff;
   }
   @media (prefers-color-scheme: light){
     :root{
       --bg:#f5f6f8; --panel:#ffffff; --panel-2:#f0f1f4; --border:#dde1e8;
       --text:#1a1d24; --muted:#5b6472; --accent:#3568d4; --good:#1f9d54;
       --bad:#c8392f; --warn:#a86a12;
+      --accent-fill:#2d59b8; --good-fill:#157741; --bad-fill:#b0322a;
+      --focus:#1b4ba8;
     }
   }
   *{box-sizing:border-box}
   body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
   .wrap{max-width:960px;margin:0 auto;padding:24px 16px 64px}
-  h1{font-size:20px;margin:0 0 4px}
+  h1{font-size:20px;margin:0 0 4px;letter-spacing:-.01em}
   .sub{color:var(--muted);margin:0 0 24px;font-size:13px}
   .card{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:18px;margin-bottom:20px}
-  .card h2{font-size:14px;margin:0 0 14px;display:flex;align-items:center;gap:8px}
+  .card h2{font-size:15px;font-weight:600;margin:0 0 4px;display:flex;
+           align-items:center;gap:8px;letter-spacing:-.01em}
+  .card h2 + .sub{margin:0 0 14px}
   .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
   input,select,textarea{
     background:var(--panel-2);border:1px solid var(--border);color:var(--text);
@@ -32,18 +42,65 @@
   input,select{flex:1;min-width:120px}
   textarea{width:100%;min-height:60px;resize:vertical}
   button{
-    background:var(--accent);color:#fff;border:none;border-radius:6px;
-    padding:8px 14px;font-size:13px;cursor:pointer;white-space:nowrap
+    background:var(--accent-fill);color:#fff;border:1px solid transparent;
+    border-radius:6px;padding:9px 14px;font-size:13px;font-weight:500;
+    cursor:pointer;white-space:nowrap;min-height:36px;
+    transition:filter .12s ease
   }
-  button.secondary{background:var(--panel-2);color:var(--text);border:1px solid var(--border)}
-  button.danger{background:var(--bad)}
-  button.good{background:var(--good)}
+  button:hover:not(:disabled){filter:brightness(1.15)}
+  button:active:not(:disabled){filter:brightness(.92)}
+  button.secondary{background:var(--panel-2);color:var(--text);border-color:var(--border)}
+  button.danger{background:var(--bad-fill)}
+  button.good{background:var(--good-fill)}
   button:disabled{opacity:.5;cursor:not-allowed}
+  /* One visible focus ring for everything reachable by keyboard. The
+     queue is worked with the keyboard (see the shortcuts below), so
+     losing track of focus is losing your place. */
+  :is(button,input,select,textarea,a,[tabindex]):focus-visible{
+    outline:2px solid var(--focus);outline-offset:2px
+  }
   .pill{display:inline-block;font-size:11px;padding:2px 8px;border-radius:999px;background:var(--panel-2);color:var(--muted)}
-  .pill.admin{background:rgba(91,141,239,.15);color:var(--accent)}
-  .node{border:1px solid var(--border);border-radius:8px;padding:12px;margin-bottom:10px;background:var(--panel-2)}
-  .node .meta{color:var(--muted);font-size:12px;margin-bottom:6px}
-  .node .body{white-space:pre-wrap;font-size:13px;margin:8px 0}
+  .pill.admin{background:rgba(91,141,239,.18);color:var(--text)}
+  /* A queue of forty looked exactly like a queue of none. */
+  .pill.waiting{background:color-mix(in srgb, var(--warn) 20%, transparent);color:var(--warn)}
+  .pill.clear{background:color-mix(in srgb, var(--good) 18%, transparent);color:var(--good)}
+  kbd{
+    font:11px/1 ui-monospace,SFMono-Regular,Menlo,monospace;
+    background:var(--panel-2);border:1px solid var(--border);
+    border-bottom-width:2px;border-radius:4px;padding:3px 5px;color:var(--muted)
+  }
+  .shortcuts{margin-top:14px;color:var(--muted);font-size:12px}
+  .empty-state{text-align:center;padding:32px 16px;color:var(--muted)}
+  .empty-state strong{display:block;color:var(--text);font-size:15px;margin-bottom:6px}
+  .node{
+    border:1px solid var(--border);border-left:3px solid var(--border);
+    border-radius:8px;padding:14px 14px 14px 16px;margin-bottom:10px;
+    background:var(--panel-2)
+  }
+  /* Anything automation must not touch gets a colour down the edge, so
+     a queue of forty is scannable without reading forty bodies. */
+  .node.attention{border-left-color:var(--warn)}
+  .node.wanted{border-left-color:var(--good)}
+  .node.selected{border-color:var(--focus);box-shadow:0 0 0 1px var(--focus)}
+  .node .title{font-size:15px;font-weight:600;margin:0 0 4px;line-height:1.35}
+  .node .meta{color:var(--muted);font-size:12px;margin-bottom:8px}
+  .node .body{
+    white-space:pre-wrap;font-size:13px;margin:10px 0 12px;
+    color:var(--text);max-height:15em;overflow:auto
+  }
+  .chip{
+    display:inline-block;font-size:11px;padding:2px 8px;border-radius:999px;
+    background:var(--panel);border:1px solid var(--border);color:var(--muted);
+    margin-right:4px
+  }
+  .chip.attention{
+    border-color:var(--warn);color:var(--warn);
+    background:color-mix(in srgb, var(--warn) 12%, transparent)
+  }
+  .chip.wanted{
+    border-color:var(--good);color:var(--good);
+    background:color-mix(in srgb, var(--good) 12%, transparent)
+  }
   .empty{color:var(--muted);font-style:italic;padding:8px 0}
   .status{font-size:12px;padding:8px 10px;border-radius:6px;margin-bottom:14px}
   .status.err{background:rgba(224,90,90,.12);color:var(--bad)}
@@ -54,39 +111,75 @@
   .grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
   @media (max-width:640px){.grid{grid-template-columns:1fr}}
   code{background:var(--panel-2);padding:1px 5px;border-radius:4px;font-size:12px}
+  .masthead{display:flex;align-items:baseline;gap:18px;flex-wrap:wrap;margin-bottom:6px}
+  .masthead h1{margin:0}
+  .nav{display:flex;gap:4px;align-items:center;flex-wrap:wrap;margin-left:auto}
+  .nav a{color:var(--muted);text-decoration:none;padding:6px 12px;border-radius:6px;font-size:14px}
+  .nav a:hover{background:var(--panel-2);color:var(--fg)}
+  .nav a.active{background:var(--panel-2);color:var(--fg);font-weight:600}
+  .nav a.signout{margin-left:10px;opacity:.7}
+  /* One view at a time. The router adds .active to exactly one. */
+  .view{display:none}
+  .view.active{display:block}
 </style>
 </head>
 <body>
 <div class="wrap">
-  <h1>AgentHive</h1>
-  <p class="sub">Review pending memory, manage auto-approve rules and users. Your connection details are kept only in this browser.</p>
+  <header class="masthead">
+    <h1>AgentHive</h1>
+    <nav id="nav" class="nav" style="display:none">
+      <a href="#/review" data-view="review">Review <span class="pill" id="pendingCount">0</span></a>
+      <a href="#/team" data-view="team">Team <span class="pill admin">admin</span></a>
+      <a href="#/search" data-view="search">Search</a>
+      <a href="#" class="signout" onclick="disconnect();return false">Sign out</a>
+    </nav>
+  </header>
 
   <div id="status"></div>
 
-  <div class="card">
-    <h2>Connection</h2>
-    <div class="row">
-      <input id="baseUrl" placeholder="Base URL, e.g. http://127.0.0.1:8790" onchange="checkAzureStatus()">
-      <input id="teamId" placeholder="Team ID">
-      <input id="apiKey" placeholder="Your personal API token (ah-...)" type="password">
-      <button onclick="connect()">Connect</button>
-      <button class="secondary" onclick="disconnect()">Forget</button>
-    </div>
-    <div id="azureRow" class="row" style="display:none;margin-top:10px">
-      <button class="secondary" onclick="signInWithAzure()">Sign in with Microsoft</button>
-      <span class="sub">Only works for a user an admin has already linked to your Azure AD account - see the Users card.</span>
-    </div>
-    <div id="whoami" class="sub" style="margin-top:10px"></div>
-  </div>
-
-  <div id="app" style="display:none">
+  <!-- ===== Sign in =================================================== -->
+  <!-- Its own view, not a card above everything else. Signing in is a
+       thing you do once; leaving the form permanently on screen made it
+       look like a setting you were meant to keep adjusting. -->
+  <section class="view" id="view-signin">
+    <p class="sub">Connection details are kept only in this browser, never sent anywhere but the server below.</p>
     <div class="card">
-      <h2>Pending memory <span class="pill" id="pendingCount">0</span></h2>
+      <h2>Sign in</h2>
+      <div class="row">
+        <input id="baseUrl" placeholder="Base URL, e.g. http://127.0.0.1:8790" onchange="checkAzureStatus()">
+        <input id="teamId" placeholder="Team ID">
+        <input id="apiKey" placeholder="Your personal API token (ah-...)" type="password">
+        <button onclick="connect()">Connect</button>
+        <button class="secondary" onclick="disconnect()">Forget</button>
+      </div>
+      <div id="azureRow" class="row" style="display:none;margin-top:10px">
+        <button class="secondary" onclick="signInWithAzure()">Sign in with Microsoft</button>
+        <span class="sub">Only works for a user an admin has already linked to your Azure AD account - see Team &rarr; Users.</span>
+      </div>
+      <div id="whoami" class="sub" style="margin-top:10px"></div>
+    </div>
+  </section>
+
+  <!-- ===== Review ==================================================== -->
+  <!-- The queue, on its own, because it is the only part of this UI that
+       is a recurring job. Behind the same scroll as user management it
+       was the thing that got skipped, and an unworked queue is how the
+       graph goes stale. -->
+  <section class="view" id="view-review">
+    <div class="card">
+      <h2>Pending memory <span class="pill" id="pendingCountHeading">0</span></h2>
+      <p class="sub">Everything an agent wrote, waiting on a human. Approving is what puts a note in front of the whole team; rejecting costs nothing and is the normal outcome for most of them.</p>
       <div id="pendingList" class="empty">Nothing pending.</div>
     </div>
+  </section>
 
+  <!-- ===== Team ====================================================== -->
+  <!-- Configuration and people: occasional, admin-only, and nothing to
+       do with working the queue. -->
+  <section class="view" id="view-team">
     <div class="card">
       <h2>Auto-approve rules <span class="pill admin">admin</span></h2>
+      <p class="sub">A rule skips the queue for writes that match it. Reserved tags are held for review regardless, so a broad rule cannot quietly wave through a secret or an incident note.</p>
       <div class="row">
         <input id="ruleTag" placeholder="match tag (e.g. postgres)">
         <span class="sub">or</span>
@@ -117,9 +210,13 @@
       <div id="missedAnchors" style="margin-top:12px"></div>
       <p class="sub" style="margin-top:12px">Tokens avoided count only retrievals that returned a note. Empty results stay out of that total. Missed anchors below are phrases teammates searched that matched no approved title. Approve a pending note with that title, or log one, so the next search hits. Cross-team trends live in Grafana (<code>observability/README.md</code>). This panel is this team's current snapshot only.</p>
     </div>
+  </section>
 
+  <!-- ===== Search ==================================================== -->
+  <section class="view" id="view-search">
     <div class="card">
       <h2>Try a retrieval</h2>
+      <p class="sub">What an agent would be served for this anchor, right now. The fastest way to find out whether a note you approved is actually reachable.</p>
       <div class="row">
         <input id="anchor" placeholder="anchor title">
         <input id="hops" placeholder="hops" value="2" style="max-width:80px">
@@ -128,13 +225,73 @@
       </div>
       <div id="retrieveResult" style="margin-top:12px"></div>
     </div>
-  </div>
+  </section>
 </div>
 
 <script>
 // Overwritten at container start (see ui/docker-entrypoint.d/40-render-config.sh)
 // when this page is built into ui/Dockerfile's image and AGENTHIVE_API_URL is
 // set; left empty (falls through to the same-origin default below) for a
+// ---- views -------------------------------------------------------------
+//
+// Three jobs that used to share one scroll: signing in (once), working
+// the review queue (daily, anyone), and administering the team
+// (occasionally, admins). They are different tasks on different
+// cadences, and stacking them meant the queue sat below two cards of
+// configuration where it was easy to never reach.
+//
+// A hash router rather than a framework: this file is served as-is by
+// both server.py and the standalone nginx container, and neither has a
+// build step to add one to.
+
+const VIEWS = ["signin", "review", "team", "search"];
+const DEFAULT_VIEW = "review";
+
+function currentView(){
+  const name = (location.hash || "").replace(/^#\/?/, "").split("?")[0];
+  return VIEWS.includes(name) ? name : "";
+}
+
+function showView(name){
+  const connected = document.getElementById("nav").style.display !== "none";
+  // Nothing but sign-in is reachable before connecting, so a stale
+  // bookmark to #/team lands somewhere that works instead of on an
+  // empty page that looks broken.
+  if (!connected) name = "signin";
+  else if (!name || name === "signin") name = DEFAULT_VIEW;
+
+  VIEWS.forEach(view => {
+    const el = document.getElementById("view-" + view);
+    if (el) el.classList.toggle("active", view === name);
+  });
+  document.querySelectorAll("#nav a[data-view]").forEach(a => {
+    a.classList.toggle("active", a.dataset.view === name);
+  });
+  if (connected && location.hash !== "#/" + name) {
+    history.replaceState(null, "", "#/" + name);
+  }
+}
+
+function setConnected(connected){
+  document.getElementById("nav").style.display = connected ? "flex" : "none";
+  showView(connected ? (currentView() || DEFAULT_VIEW) : "signin");
+}
+
+// The count appears in the nav and on the Review heading; keeping them
+// in step here means callers do not have to know there are two.
+function setPendingCount(n){
+  ["pendingCount", "pendingCountHeading"].forEach(id => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.textContent = n;
+    // A queue of forty used to look exactly like a queue of none.
+    el.classList.toggle("waiting", n > 0);
+    el.classList.toggle("clear", n === 0);
+  });
+}
+
+window.addEventListener("hashchange", () => showView(currentView()));
+
 // plain `open index.html` or the all-in-one deployment.
 window.AGENTHIVE_DEFAULT_API_URL = "AGENTHIVE_DEFAULT_API_URL_PLACEHOLDER";
 
@@ -187,13 +344,13 @@ function connect(){
 function disconnect(){
   conn = null;
   clearConn();
-  document.getElementById('app').style.display = 'none';
+  setConnected(false);
   document.getElementById('whoami').textContent = '';
   showStatus('Forgot this connection.', 'ok');
 }
 
 async function refreshAll(){
-  document.getElementById('app').style.display = 'block';
+  setConnected(true);
   document.getElementById('baseUrl').value = conn.baseUrl;
   document.getElementById('teamId').value = conn.teamId;
   document.getElementById('apiKey').value = conn.apiKey;
@@ -206,23 +363,101 @@ async function refreshAll(){
 }
 
 async function loadPending(){
-  const data = await api('/teams/' + conn.teamId + '/memory/pending');
+  // The triaged endpoint orders the queue and flags what automation is
+  // not allowed to touch. Same nodes, same decisions left to the human -
+  // it only changes what you see first.
+  let data;
+  try {
+    data = await api('/teams/' + conn.teamId + '/memory/pending?order=triage');
+  } catch(e){
+    data = await api('/teams/' + conn.teamId + '/memory/pending');
+  }
   const nodes = data.pending || [];
-  document.getElementById('pendingCount').textContent = nodes.length;
+  setPendingCount(nodes.length);
+
   const box = document.getElementById('pendingList');
-  if (!nodes.length){ box.className = 'empty'; box.textContent = 'Nothing pending.'; return; }
+  if (!nodes.length){
+    box.className = '';
+    // An empty queue is the good outcome, so it says so rather than
+    // reading like something failed to load.
+    box.innerHTML = `<div class="empty-state">
+      <strong>Queue clear</strong>
+      Nothing is waiting on a human. New notes land here when an agent
+      logs one and no auto-approve rule covers it.
+    </div>`;
+    return;
+  }
+
   box.className = '';
-  box.innerHTML = nodes.map(n => `
-    <div class="node">
-      <div class="meta">${escapeHtml(n.title)} &middot; tier ${n.tier} &middot; ${n.created_at} &middot; tags: ${(n.tags||[]).join(', ') || 'none'}</div>
+  box.innerHTML = nodes.map((n, i) => {
+    const tags = n.tags || [];
+    const attention = n.needs_human === true;
+    // closes_gap means somebody searched for this and found nothing.
+    // It is the strongest reason to review a note today rather than
+    // Friday, so it leads.
+    const closes = n.closes_gap === true;
+    return `
+    <div class="node${attention ? ' attention' : ''}${closes && !attention ? ' wanted' : ''}" data-node="${n.id}" data-i="${i}">
+      <p class="title">${escapeHtml(n.title)}</p>
+      <div class="meta">
+        ${closes ? '<span class="chip wanted">someone searched for this</span>' : ''}
+        ${attention ? '<span class="chip attention">needs a human</span>' : ''}
+        <span class="chip">tier ${escapeHtml(String(n.tier))}</span>
+        ${tags.map(t => `<span class="chip">${escapeHtml(t)}</span>`).join('')}
+        <span class="chip">${escapeHtml(String(n.created_at || ''))}</span>
+      </div>
       <div class="body">${escapeHtml(n.body)}</div>
       <div class="row">
         <button class="good" onclick="approveNode('${n.id}')">Approve</button>
-        <button class="danger" onclick="rejectNode('${n.id}')">Reject</button>
+        <button class="secondary" onclick="rejectNode('${n.id}')">Reject</button>
       </div>
-    </div>
-  `).join('');
+    </div>`;
+  }).join('') + `
+    <p class="shortcuts">
+      <kbd>j</kbd> / <kbd>k</kbd> move &nbsp; <kbd>a</kbd> approve &nbsp;
+      <kbd>r</kbd> reject &nbsp; &mdash; a queue you work through every day
+      should not need the mouse.
+    </p>`;
+  selectNode(0);
 }
+
+// ---- working the queue from the keyboard -------------------------------
+//
+// Approve is the consequential one: it puts a note in front of everybody
+// and it is what a stale graph is made of. Reject costs nothing. So
+// approve keeps the filled button and reject is quiet - the visual
+// weight matches the consequence, rather than making approve look like
+// the safe default because it is green.
+
+let selected = 0;
+
+function nodeEls(){ return [...document.querySelectorAll('#pendingList .node')]; }
+
+function selectNode(i){
+  const els = nodeEls();
+  if (!els.length) return;
+  selected = Math.max(0, Math.min(i, els.length - 1));
+  els.forEach((el, j) => el.classList.toggle('selected', j === selected));
+  els[selected].scrollIntoView({block:'nearest'});
+}
+
+document.addEventListener('keydown', e => {
+  const view = document.getElementById('view-review');
+  if (!view || !view.classList.contains('active')) return;
+  // Never steal a key from someone typing.
+  const tag = (e.target.tagName || '').toLowerCase();
+  if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+
+  const els = nodeEls();
+  if (!els.length) return;
+  const id = els[selected] && els[selected].dataset.node;
+
+  if (e.key === 'j'){ e.preventDefault(); selectNode(selected + 1); }
+  else if (e.key === 'k'){ e.preventDefault(); selectNode(selected - 1); }
+  else if (e.key === 'a' && id){ e.preventDefault(); approveNode(id); }
+  else if (e.key === 'r' && id){ e.preventDefault(); rejectNode(id); }
+});
 
 async function approveNode(id){
   try { await api('/teams/' + conn.teamId + '/memory/' + id + '/approve', {method:'POST', body:'{}'}); await loadPending(); loadMetrics(); showStatus('Approved.', 'ok'); }

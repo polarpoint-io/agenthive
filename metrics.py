@@ -298,13 +298,276 @@ PROPOSALS = Counter(
     ["kind"], registry=REGISTRY,  # kind: link | tier | rule | noisy | stale | gap
 )
 
-CACHE_HITS = Counter("agenthive_cache_hits_total", "Retrieval cache hits", registry=REGISTRY)
-CACHE_MISSES = Counter("agenthive_cache_misses_total", "Retrieval cache misses", registry=REGISTRY)
+# ---------------------------------------------------------------------------
+# Cost, as distinct from tokens.
+#
+# Everything above counts tokens. A token is not a unit of money: a cache
+# read costs about a tenth of fresh input and a cache write about a
+# quarter more, so a layer that moves tokens from one kind to another can
+# cut the count and raise the bill, or the reverse. These counters price
+# what the token counters merely total, using pricing.py.
+#
+# The split by `kind` is the whole point and is worth keeping even when it
+# looks redundant: without it, "tokens injected" cannot be turned into
+# money, and the net saving cannot be stated at all.
+# ---------------------------------------------------------------------------
+
+COST_INJECTED = Counter(
+    "agenthive_cost_injected_usd_total",
+    "Estimated dollars of context AgentHive put into agent windows, by "
+    "token kind. The cost side of the ledger, at list prices.",
+    ["kind"], registry=REGISTRY,  # input | output | cache_write | cache_read
+)
+COST_AVOIDED = Counter(
+    "agenthive_cost_avoided_usd_total",
+    "Estimated dollars of work not done because memory answered instead. "
+    "Subtract cost_injected from this for the only saving figure that is "
+    "denominated in money rather than in tokens.",
+    registry=REGISTRY,
+)
+PREFIX_COST = Counter(
+    "agenthive_prefix_cost_usd_total",
+    "What session-start injection really cost, counting the cache re-read "
+    "on every turn after the first. Session preambles are not paid for "
+    "once; this is the counter that says so.",
+    registry=REGISTRY,
+)
+PREFIX_TURN_MULTIPLIER = Histogram(
+    "agenthive_prefix_turn_multiplier",
+    "How many times over a session-start injection was actually charged: "
+    "real prefix cost divided by the same tokens charged once. 1.0 would "
+    "mean preambles are free after the first turn, which they are not.",
+    buckets=(1, 1.5, 2, 3, 5, 8, 13, 21, 34), registry=REGISTRY,
+)
+FACTS_PREFIX_CHANGED = Counter(
+    "agenthive_facts_prefix_changed_total",
+    "Times the injected fact block differed from the one served before "
+    "it. Each change invalidates the prompt-cache prefix for every "
+    "session that follows, so this is a cost driver, not an activity "
+    "measure. A rate well above the rate facts are actually edited "
+    "means the block is reshuffling rather than changing.",
+    registry=REGISTRY,
+)
+TITLE_QUALITY = Histogram(
+    "agenthive_title_quality_score",
+    "How findable each written title was, 0-100. Retrieval matches "
+    "titles and nothing else, so this is the single best predictor of "
+    "whether a note will ever be served. A graph full of low scores "
+    "explains a graph that feels useless.",
+    buckets=(10, 20, 30, 40, 50, 65, 80, 90, 100), registry=REGISTRY,
+)
+TITLES_REFUSED = Counter(
+    "agenthive_unfindable_titles_total",
+    "Writes refused because retrieval could never have matched the "
+    "title. Each one is a dead node that did not get created and a "
+    "review that did not have to happen.",
+    registry=REGISTRY,
+)
+UNPRICED = Counter(
+    "agenthive_unpriced_records_total",
+    "Usage records naming a model the price catalogue does not know. These "
+    "are absent from every cost counter above, so a rising rate here means "
+    "the dollar figures are an understatement, not a saving. Unknown "
+    "prices as unavailable, never as zero.",
+    ["reason"], registry=REGISTRY,  # unknown_model | no_usage
+)
+
+
+def record_cost(usage: dict, model: str, provider: str = "", on=None):
+    """Price one usage record and add it to the injected-cost counters.
+
+    Returns the dollar figure, or None when the model is unknown - in
+    which case nothing is counted and the miss is recorded, because
+    quietly pricing an unknown model at zero would make the saving look
+    better the less AgentHive understood about what it was measuring.
+    """
+    import pricing
+
+    rates = pricing.rates_for(model, provider, on)
+    if rates is None:
+        UNPRICED.labels(reason="unknown_model").inc()
+        return None
+
+    total = 0.0
+    for kind in pricing.KINDS:
+        count = usage.get(kind) or 0
+        if count <= 0:
+            continue
+        amount = (count / 1_000_000.0) * rates.get(kind, 0.0)
+        COST_INJECTED.labels(kind=kind).inc(amount)
+        total += amount
+    return total
+
+
+def record_prefix_cost(prefix_tokens: int, turns: int, model: str,
+                       provider: str = "", on=None):
+    """Price a session-start injection over the turns it was actually re-read.
+
+    This is the correction to the naive figure. `fact_tokens_total` counts
+    the preamble once; the provider charges a cache write plus a read per
+    later turn. The ratio between the two is published as a histogram so
+    the size of the error is visible, not just the corrected number.
+    """
+    import pricing
+
+    real = pricing.session_prefix_cost(prefix_tokens, turns, model, provider, on)
+    if real is None:
+        UNPRICED.labels(reason="unknown_model").inc()
+        return None
+    PREFIX_COST.inc(real)
+
+    naive = pricing.cost_usd({"input": prefix_tokens}, model, provider, on)
+    if naive and naive > 0:
+        PREFIX_TURN_MULTIPLIER.observe(real / naive)
+    return real
+
+
+def record_cost_avoided(tokens: int, model: str, provider: str = "", on=None):
+    """Price work that memory replaced, on the same catalogue as the cost side.
+
+    Deliberately priced as fresh input rather than as a cache read:
+    exploration AgentHive prevented would have been new content each time,
+    not a re-read of a stable prefix.
+    """
+    import pricing
+
+    amount = pricing.cost_usd({"input": max(tokens, 0)}, model, provider, on)
+    if amount is None:
+        UNPRICED.labels(reason="unknown_model").inc()
+        return None
+    COST_AVOIDED.inc(amount)
+    return amount
+
+
+# AgentHive's OWN response cache for retrievals. Renamed in 1.13: the
+# old `agenthive_cache_*` names read as if they described the provider's
+# prompt cache, which is a different thing costed on a different scale
+# (see the cost counters above). Confusing the two makes a retrieval-cache
+# hit look like a token saving it is not. The old names are still emitted
+# so existing dashboards keep working, and will be removed in 2.0.
+RETRIEVAL_CACHE_HITS = Counter(
+    "agenthive_retrieval_cache_hits_total",
+    "Hits on AgentHive's own response cache for retrievals - one fewer "
+    "graph traversal. NOT the provider's prompt cache.",
+    registry=REGISTRY,
+)
+RETRIEVAL_CACHE_MISSES = Counter(
+    "agenthive_retrieval_cache_misses_total",
+    "Misses on AgentHive's own response cache for retrievals.",
+    registry=REGISTRY,
+)
 CROSS_USER_CACHE_HITS = Counter(
     "agenthive_cross_user_cache_hits_total",
-    "Cache hits served to a different user than the one who populated the "
-    "entry - a different teammate benefiting from the same retrieved "
-    "context, i.e. the graph acting as shared (not per-user) memory",
+    "Retrieval-cache hits served to a different user than the one who "
+    "populated the entry - a different teammate benefiting from context "
+    "someone else's session already pulled, i.e. the graph acting as "
+    "shared (not per-user) memory.",
+    registry=REGISTRY,
+)
+
+# Deprecated aliases, emitted for one major version.
+# ---------------------------------------------------------------------------
+# Measured usage: the numbers AgentHive did NOT produce about itself.
+#
+# Every other counter in this file is AgentHive reporting on its own
+# behaviour. These come from the harness's transcript, read by a hook
+# that has no stake in the answer, and they are labelled by arm so the
+# only question that matters - did sessions cost less with this thing
+# running - can be asked of real sessions rather than of a baseline
+# AgentHive picked for itself.
+# ---------------------------------------------------------------------------
+
+MEASURED_TOKENS = Counter(
+    "agenthive_measured_tokens_total",
+    "Tokens the provider actually billed, read from the harness trace, "
+    "split by kind and by whether AgentHive was involved.",
+    ["kind", "arm"], registry=REGISTRY,  # arm: with_agenthive | without_agenthive
+)
+MEASURED_COST = Counter(
+    "agenthive_measured_cost_usd_total",
+    "Estimated dollars actually spent, by arm. The difference between "
+    "the two arms is the whole claim, and it is allowed to come out "
+    "negative.",
+    ["arm"], registry=REGISTRY,
+)
+MEASURED_SESSIONS = Counter(
+    "agenthive_measured_sessions_total",
+    "Sessions with measured usage, by runtime and arm. The denominator "
+    "for every per-session figure.",
+    ["runtime", "arm"], registry=REGISTRY,
+)
+TOOL_DEF_TOKENS = Counter(
+    "agenthive_tool_definition_tokens_total",
+    "Tokens of tool definitions carried in prompts, and how many of "
+    "those tools were ever called. Definitions are billed on every "
+    "request of a session whether or not anything invokes them, so a "
+    "large loaded/called gap is a standing charge, not a one-off.",
+    ["called"], registry=REGISTRY,  # called: yes | no
+)
+MEASURED_SESSION_COST = Histogram(
+    "agenthive_measured_session_cost_usd",
+    "Cost per session, by arm. The distribution matters more than the "
+    "mean: memory that helps typical sessions and wrecks a few is a "
+    "different result from one that helps everything a little.",
+    ["arm"],
+    buckets=(0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 25),
+    registry=REGISTRY,
+)
+
+
+def record_measured_usage(report: dict, cost_usd=None):
+    """One measured session, from the plugin's trace reader.
+
+    Never raises: this runs inside a request handler and a malformed
+    field in a usage report should cost that report, not the session
+    that sent it.
+    """
+    arm = "with_agenthive" if report.get("agenthive_used") else "without_agenthive"
+    runtime = str(report.get("runtime") or "unknown")[:20]
+
+    for field, kind in (("input_tokens", "input"),
+                        ("output_tokens", "output"),
+                        ("cache_write_tokens", "cache_write"),
+                        ("cache_read_tokens", "cache_read")):
+        try:
+            count = int(report.get(field) or 0)
+        except (TypeError, ValueError):
+            continue
+        if count > 0:
+            MEASURED_TOKENS.labels(kind=kind, arm=arm).inc(count)
+
+    MEASURED_SESSIONS.labels(runtime=runtime, arm=arm).inc()
+
+    try:
+        loaded = int(report.get("tools_loaded") or 0)
+        called = int(report.get("tools_called") or 0)
+        def_tokens = int(report.get("tool_def_tokens") or 0)
+    except (TypeError, ValueError):
+        loaded = called = def_tokens = 0
+    if loaded > 0 and def_tokens > 0:
+        # Split the definition tokens by the called/uncalled ratio. An
+        # approximation, but the useful one: the uncalled share is the
+        # number worth acting on.
+        called = min(called, loaded)
+        used_share = def_tokens * called // loaded
+        TOOL_DEF_TOKENS.labels(called="yes").inc(used_share)
+        TOOL_DEF_TOKENS.labels(called="no").inc(def_tokens - used_share)
+
+    if cost_usd is not None:
+        MEASURED_COST.labels(arm=arm).inc(max(float(cost_usd), 0.0))
+        MEASURED_SESSION_COST.labels(arm=arm).observe(max(float(cost_usd), 0.0))
+    else:
+        UNPRICED.labels(reason="unknown_model").inc()
+
+CACHE_HITS = Counter(
+    "agenthive_cache_hits_total",
+    "DEPRECATED, use agenthive_retrieval_cache_hits_total. Named before "
+    "prompt caching made the word ambiguous; removed in 2.0.",
+    registry=REGISTRY,
+)
+CACHE_MISSES = Counter(
+    "agenthive_cache_misses_total",
+    "DEPRECATED, use agenthive_retrieval_cache_misses_total. Removed in 2.0.",
     registry=REGISTRY,
 )
 
@@ -461,11 +724,13 @@ def record_retrieval(result: dict, cache_status: str, cross_user: bool, mode: st
     else:
         RETRIEVAL_EMPTY.inc()
     if cache_status == "hit":
-        CACHE_HITS.inc()
+        RETRIEVAL_CACHE_HITS.inc()
+        CACHE_HITS.inc()  # deprecated alias
         if cross_user:
             CROSS_USER_CACHE_HITS.inc()
     elif cache_status == "miss":
-        CACHE_MISSES.inc()
+        RETRIEVAL_CACHE_MISSES.inc()
+        CACHE_MISSES.inc()  # deprecated alias
 
 
 def render() -> bytes:
@@ -554,7 +819,35 @@ def record_auto_index():
     AUTO_INDEX.inc()
 
 
-def record_facts_served(count: int, tokens: int):
+_LAST_FACTS_FINGERPRINT: dict[str, str] = {}
+
+
+def record_facts_served(count: int, tokens: int, fingerprint: str = ""):
+    """One session-start fact injection.
+
+    `fingerprint` is what makes the cache story measurable. The block
+    goes into the provider's cached prefix, so a change to it costs a
+    cache write for every session that follows. Counting how often the
+    block actually changed separates "memory is expensive" from
+    "memory keeps reshuffling itself", which are different problems
+    with different fixes.
+    """
     FACTS_SERVED.inc()
     FACT_TOKENS.inc(max(tokens, 0))
     TOKENS_INJECTED.inc(max(tokens, 0))
+    if not fingerprint:
+        return
+    previous = _LAST_FACTS_FINGERPRINT.get("value")
+    if previous is None:
+        _LAST_FACTS_FINGERPRINT["value"] = fingerprint
+        return
+    if previous != fingerprint:
+        FACTS_PREFIX_CHANGED.inc()
+        _LAST_FACTS_FINGERPRINT["value"] = fingerprint
+
+
+def record_title_quality(quality: dict) -> None:
+    """One title, scored for findability before it was stored."""
+    TITLE_QUALITY.observe(quality.get("score", 0))
+    if not quality.get("findable"):
+        TITLES_REFUSED.inc()

@@ -49,7 +49,8 @@ def test_sessions_are_split_by_whether_they_got_memory(live_server, client_lib):
 
     got = _as(client_lib, live_server, team, admin, "s-served")
     got.retrieve_context("Pool exhaustion")
-    got.log_session(title="Fixed it", body="b", outcome="succeeded", turns=12)
+    got.log_session(title="Payments worker retry backoff", body="b",
+                   outcome="succeeded", turns=12)
 
     missed = _as(client_lib, live_server, team, admin, "s-none")
     missed.log_session(title="Did not ask", body="b", outcome="failed", turns=30)

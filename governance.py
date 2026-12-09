@@ -119,3 +119,145 @@ def is_fact(tags) -> bool:
 
 def fact_too_long(body: str) -> bool:
     return len((body or "").strip()) > MAX_FACT_CHARS
+
+
+# ---------------------------------------------------------------------------
+# Is this title findable?
+#
+# Retrieval matches an anchor against node TITLES, as whole-word tokens,
+# and never searches the body (retrieval.py). A note's entire chance of
+# ever being served therefore rests on its title - and until now nothing
+# checked titles at all. Everything above validates tags, length,
+# duplication and secrets; a note titled "Session summary" passed all of
+# it and then sat in the graph forever, unreachable, costing review time
+# on the way in and nothing but noise afterwards.
+#
+# These checks are the cheapest quality gate available: they run on one
+# short string, need no model, and catch the failure that makes memory
+# feel useless even when it is full.
+# ---------------------------------------------------------------------------
+
+#: Words that carry no search intent. A title made only of these cannot
+#: be matched by anyone who does not already know it exists.
+_EMPTY_WORDS = frozenset({
+    "a", "an", "and", "the", "of", "for", "to", "in", "on", "with", "from",
+    "about", "some", "misc", "miscellaneous", "notes", "note", "summary",
+    "session", "update", "updates", "changes", "change", "work", "stuff",
+    "things", "thing", "fix", "fixes", "fixed", "various", "general",
+    "today", "yesterday", "wip", "tmp", "temp", "test", "testing", "todo",
+    "draft", "untitled", "new", "old", "final", "latest", "current",
+})
+
+#: Narrative openers. "Fixed the login bug" reads naturally and is
+#: unfindable: nobody searching later types the past tense of what
+#: somebody else did.
+_NARRATIVE_START = re.compile(
+    r"^\s*(i|we|you|they|it)\b|"
+    r"^\s*(fixed|added|removed|updated|changed|refactored|investigated|"
+    r"tried|attempted|started|finished|completed|did|made|wrote)\b",
+    re.IGNORECASE)
+
+#: A bare date or timestamp anywhere in a title. Nobody searches a date.
+_DATE = re.compile(r"\b(\d{4}-\d{2}-\d{2}|\d{2}/\d{2}/\d{2,4}|"
+                   r"\d{4}\d{2}\d{2}T?\d{0,6})\b")
+
+#: A file path or a path-shaped fragment. Every slash-separated part
+#: becomes a token retrieval has to cover, so a path title is actively
+#: harder to match than the same words without it.
+_PATHLIKE = re.compile(r"[/\\]|\.(md|py|ts|tsx|js|yaml|yml|json|tf|sh|go|rs)\b",
+                       re.IGNORECASE)
+
+#: Beyond this many words, extra tokens dilute the match: retrieval
+#: ranks a covering title by how few spare words it carries.
+MAX_TITLE_WORDS = 10
+
+#: Below this, there is not enough to match against.
+MIN_TITLE_WORDS = 2
+
+_WORD = re.compile(r"[a-z0-9][a-z0-9_-]*")
+
+
+def title_quality(title: str) -> dict:
+    """Score a title on whether retrieval could ever find it.
+
+    Returns ``{"findable": bool, "score": 0-100, "reasons": [...],
+    "suggestion": str}``. Reasons are written to be shown to whoever
+    wrote the note, so each one says what is wrong and what would fix
+    it, rather than naming a rule.
+
+    This judges findability only. A findable title on a worthless note
+    is still a worthless note, and that is what review is for.
+    """
+    raw = (title or "").strip()
+    words = _WORD.findall(raw.lower())
+    reasons = []
+    score = 100
+
+    if not words:
+        return {"findable": False, "score": 0,
+                "reasons": ["The title is empty. Retrieval matches titles "
+                            "and nothing else, so this note can never be "
+                            "served."],
+                "suggestion": ""}
+
+    # A date or a path fragment is a token, but not a token anybody
+    # searches for, so it must not count toward the title carrying
+    # meaning. Leaving them in was scoring "Session summary 2026-11-02"
+    # as though the date were the subject.
+    meaningful = [w for w in words
+                  if w not in _EMPTY_WORDS
+                  and not _DATE.search(w)
+                  and not _PATHLIKE.search(w)
+                  and not w.isdigit()]
+
+    if not meaningful:
+        score -= 80
+        reasons.append(
+            "Every word here is one people use to describe writing something "
+            "down, not the thing itself. Name the subject: what would a "
+            "teammate type when they hit this problem next year?")
+    elif len(meaningful) < MIN_TITLE_WORDS:
+        score -= 35
+        reasons.append(
+            f"Only '{meaningful[0]}' carries any search meaning. One word "
+            "rarely matches how somebody phrases a question.")
+
+    if _NARRATIVE_START.match(raw):
+        score -= 35
+        reasons.append(
+            "This describes what someone did, in the past tense. Searches "
+            "are about subjects, not events - 'Postgres connection pooling' "
+            "gets found, 'Fixed the pooling bug' does not.")
+
+    if _DATE.search(raw):
+        score -= 30
+        reasons.append(
+            "There is a date in the title. Nobody searches for a date, and "
+            "it is a spare token every real query then has to carry.")
+
+    if _PATHLIKE.search(raw):
+        score -= 35
+        reasons.append(
+            "This looks like a file path. Each slash-separated part becomes "
+            "a word the search has to cover, so a path makes a note harder "
+            "to find, not easier. Put the path in the body.")
+
+    if len(words) > MAX_TITLE_WORDS:
+        score -= 15
+        reasons.append(
+            f"At {len(words)} words this is long. Retrieval prefers the "
+            "title with fewest spare words, so a shorter one about the same "
+            "subject will always beat it.")
+
+    score = max(0, min(100, score))
+    return {
+        "findable": score >= 50,
+        "score": score,
+        "reasons": reasons,
+        "suggestion": " ".join(meaningful[:6]) if meaningful else "",
+    }
+
+
+def title_unfindable(title: str) -> bool:
+    """True when a title is bad enough to be worth refusing."""
+    return not title_quality(title)["findable"]

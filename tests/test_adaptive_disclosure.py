@@ -84,9 +84,9 @@ def test_what_memory_cost_is_measured_not_just_what_it_saved(live_server, client
     """tokens_avoided compares against dumping the whole graph, which
     nobody would run. This is the side of the ledger that is real."""
     c, _, _ = _team(client_lib, live_server)
-    _approved(c, "Some note", "a body worth a few tokens")
+    _approved(c, "Kafka consumer rebalance", "a body worth a few tokens")
     before = _metric(live_server, "agenthive_tokens_injected_total")
-    c.retrieve_context("Some note")
+    c.retrieve_context("Kafka consumer rebalance")
     assert _metric(live_server, "agenthive_tokens_injected_total") > before
 
 
