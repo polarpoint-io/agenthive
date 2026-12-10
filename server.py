@@ -114,6 +114,7 @@ from retrieval import filter_by_tags, project_index, retrieve, select_nodes
 
 STORE: Store = None  # set in main() / create_app()
 UI_HTML: str = None  # loaded lazily from ui/index.html
+UI_HTML_STAMP = None  # (mtime_ns, size) it was read at
 
 log = logging.getLogger("agenthive")
 
@@ -291,11 +292,19 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _send_html(self, status: int, html: str):
+    def _send_html(self, status: int, html: str, cache: bool = True):
         body = html.encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
+        if not cache:
+            # The review UI is one small file that changes every release
+            # and talks to an API that changes with it. A browser holding
+            # yesterday's copy presents as broken controls and counts that
+            # never update, not as a stale page - the worst way for a
+            # cache to fail, because it sends you debugging the wrong
+            # thing.
+            self.send_header("Cache-Control", "no-store, must-revalidate")
         self._cors_headers()
         self.end_headers()
         self.wfile.write(body)
@@ -498,12 +507,31 @@ class Handler(BaseHTTPRequestHandler):
         return 200
 
     def h_ui(self, params, query):
-        global UI_HTML
-        if UI_HTML is None:
-            ui_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui", "index.html")
+        """Serve the review UI, re-reading it when it changes on disk.
+
+        It used to be read once into a process global and kept for the
+        life of the process, so editing ui/index.html did nothing until
+        the service was restarted. The page in the browser could then
+        be arbitrarily older than the API answering it, which is an
+        unpleasant class of bug: the code says one thing and the
+        running system does another, and you go reading the wrong code.
+
+        Keyed on (mtime, size), so the usual case is one stat() and no
+        read.
+        """
+        global UI_HTML, UI_HTML_STAMP
+        ui_path = os.path.join(
+            os.path.dirname(os.path.abspath(__file__)), "ui", "index.html")
+        try:
+            info = os.stat(ui_path)
+            stamp = (info.st_mtime_ns, info.st_size)
+        except OSError:
+            stamp = None
+        if UI_HTML is None or stamp != UI_HTML_STAMP:
             with open(ui_path, "r", encoding="utf-8") as f:
                 UI_HTML = f.read()
-        self._send_html(200, UI_HTML)
+            UI_HTML_STAMP = stamp
+        self._send_html(200, UI_HTML, cache=False)
         return 200
 
     # ---- Azure AD (humans only - see ADR.md "Authentication", oidc.py) ----

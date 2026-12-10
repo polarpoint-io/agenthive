@@ -336,13 +336,18 @@ function setConnected(connected){
 // The count appears in the nav and on the Review heading; keeping them
 // in step here means callers do not have to know there are two.
 function setPendingCount(n){
+  // null means "we do not know" - a load failed. Showing a stale number
+  // or a confident 0 in that case is worse than showing nothing, because
+  // both read as fact.
+  const unknown = (n === null || n === undefined);
   ["pendingCount", "pendingCountHeading"].forEach(id => {
     const el = document.getElementById(id);
     if (!el) return;
-    el.textContent = n;
+    el.textContent = unknown ? '?' : n;
+    el.title = unknown ? 'Could not load the queue' : '';
     // A queue of forty used to look exactly like a queue of none.
-    el.classList.toggle("waiting", n > 0);
-    el.classList.toggle("clear", n === 0);
+    el.classList.toggle("waiting", !unknown && n > 0);
+    el.classList.toggle("clear", !unknown && n === 0);
   });
 }
 
@@ -410,15 +415,29 @@ async function refreshAll(){
   document.getElementById('baseUrl').value = conn.baseUrl;
   document.getElementById('teamId').value = conn.teamId;
   document.getElementById('apiKey').value = conn.apiKey;
-  try {
-    await Promise.all([loadPending(), loadRules(), loadUsers(), loadMetrics()]);
+  // allSettled, not all. Three of these four are admin-only, so a member
+  // token rejects them - and Promise.all would abort the batch on the
+  // first rejection and report "Connect error", even though the queue
+  // itself loaded perfectly. Each panel now fails on its own and says
+  // which one.
+  const panels = [['queue', loadPending], ['rules', loadRules],
+                  ['users', loadUsers], ['metrics', loadMetrics]];
+  const results = await Promise.allSettled(panels.map(([, fn]) => fn()));
+  const failed = results
+    .map((r, i) => r.status === 'rejected' ? panels[i][0] : null)
+    .filter(Boolean);
+  if (!failed.length){
     showStatus('Connected.', 'ok');
-  } catch(e){
-    showStatus('Connect error: ' + e.message, 'err');
+  } else if (failed.length === panels.length){
+    showStatus('Connect error: ' + (results[0].reason || {}).message, 'err');
+  } else {
+    showStatus('Connected. Could not load: ' + failed.join(', ')
+               + ' (admin-only panels need an admin token).', 'ok');
   }
 }
 
 let pendingNodes = [];
+let queueError = '';
 const selected_ids = new Set();
 let lastBatch = null;   // for undo
 
@@ -428,8 +447,22 @@ async function loadPending(){
   try {
     data = await api('/teams/' + conn.teamId + '/memory/pending?order=' + order);
   } catch(e){
-    data = await api('/teams/' + conn.teamId + '/memory/pending');
+    // An older server will not know this ordering. Fall back once - but
+    // if that fails too, SAY SO. The previous version let the second
+    // error escape, so the queue kept whatever it was last showing and
+    // the count kept its last value: a failed load was indistinguishable
+    // from an empty queue, which is the worst possible way for this to
+    // break.
+    try {
+      data = await api('/teams/' + conn.teamId + '/memory/pending');
+    } catch(e2){
+      pendingNodes = [];
+      queueError = e2.message || 'could not load the queue';
+      renderPending();
+      return;
+    }
   }
+  queueError = '';
   pendingNodes = data.pending || [];
   selected_ids.clear();
   renderPending();
@@ -453,6 +486,20 @@ function renderPending(){
   const bar = document.getElementById('queueBar');
   const box = document.getElementById('pendingList');
   if (bar) bar.style.display = pendingNodes.length ? 'flex' : 'none';
+
+  // An error is not an empty queue, and must never render as one.
+  if (queueError){
+    box.className = '';
+    box.innerHTML = `<div class="empty-state">
+      <strong>Could not load the queue</strong>
+      ${escapeHtml(queueError)}<br>
+      This is a failure to read, not an empty queue - there may well be
+      memory waiting.
+    </div>`;
+    setPendingCount(null);
+    updateSelectionUi();
+    return;
+  }
 
   if (!pendingNodes.length){
     box.className = '';
@@ -488,7 +535,7 @@ function renderPending(){
     <div class="node${attention ? ' attention' : ''}${closes && !attention ? ' wanted' : ''}"
          data-node="${n.id}" data-i="${i}">
       <div class="head">
-        <input type="checkbox" onchange="toggleOne('${n.id}', this.checked)"
+        <input type="checkbox" data-act="select" data-id="${n.id}"
                ${selected_ids.has(n.id) ? 'checked' : ''}
                aria-label="Select ${escapeHtml(n.title)}">
         <span class="grade ${g ? g.toLowerCase() : 'none'}"
@@ -506,8 +553,8 @@ function renderPending(){
       ${reasons.length ? `<ul class="why">${reasons.map(r =>
           `<li>${escapeHtml(r)}</li>`).join('')}</ul>` : ''}
       <div class="row" style="margin-top:10px">
-        <button class="good" onclick="approveNode('${n.id}')">Approve</button>
-        <button class="secondary" onclick="rejectNode('${n.id}')">Reject</button>
+        <button class="good" data-act="approve" data-id="${n.id}">Approve</button>
+        <button class="secondary" data-act="reject" data-id="${n.id}">Reject</button>
       </div>
     </div>`;
   }).join('') + `
@@ -520,6 +567,33 @@ function renderPending(){
   updateSelectionUi();
   selectNode(0);
 }
+
+// ---- one delegated listener for the whole queue ------------------------
+//
+// Inline onclick= resolves the handler by NAME off the global object at
+// click time, so anything that stops those names being defined - a
+// syntax error in a later block, a script that half-executed, a stale
+// cached page against a newer API - leaves buttons that look fine and
+// do nothing, silently. Which is exactly the failure that is hard to
+// report and hard to believe.
+//
+// One listener bound once, dispatching on a data attribute, fails
+// loudly instead: if this listener never attached, nothing in the queue
+// responds at all, and the console says why.
+document.addEventListener('click', e => {
+  const el = e.target.closest ? e.target.closest('[data-act]') : null;
+  if (!el) return;
+  const id = el.dataset.id;
+  if (el.dataset.act === 'approve'){ e.preventDefault(); approveNode(id); }
+  else if (el.dataset.act === 'reject'){ e.preventDefault(); rejectNode(id); }
+});
+
+document.addEventListener('change', e => {
+  const el = e.target;
+  if (el && el.dataset && el.dataset.act === 'select'){
+    toggleOne(el.dataset.id, el.checked);
+  }
+});
 
 // ---- selection and bulk ------------------------------------------------
 
