@@ -1,3 +1,11 @@
+## [1.15.1](https://github.com/polarpoint-io/agenthive/compare/v1.15.0...v1.15.1) (2026-12-10)
+
+
+### Bug Fixes
+
+* **ui:** a stale page and silent failures made the queue look broken ([43bbf89](https://github.com/polarpoint-io/agenthive/commit/43bbf897f2c46031fe47071a3e3a7b3944dd29de))
+* **ui:** a stale page and silent failures made the queue look broken ([7b51337](https://github.com/polarpoint-io/agenthive/commit/7b5133754483318ae546f60524dc18e3e8f0f8f1))
+
 # [1.15.0](https://github.com/polarpoint-io/agenthive/compare/v1.14.1...v1.15.0) (2026-12-09)
 
 
