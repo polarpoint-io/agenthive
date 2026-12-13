@@ -1,6 +1,6 @@
 @startuml
-' Where the tokens actually go on a retrieval, and what each layer costs.
-' Plain sequence rather than C4: this is about ORDER and COST, not structure.
+' Where the tokens go on a retrieval, what each layer costs, and who
+' decides. Plain sequence rather than C4: this is about ORDER and COST.
 skinparam backgroundColor transparent
 skinparam shadowing false
 skinparam defaultFontName Helvetica
@@ -8,40 +8,43 @@ skinparam sequenceMessageAlign left
 skinparam ParticipantPadding 12
 skinparam BoxPadding 8
 
-title Progressive disclosure - one traversal, two ways to pay for it
+title Progressive disclosure - one traversal, and who decides how to pay for it
 
 participant "Agent session" as agent
 participant "AgentHive" as api
 database "Approved graph" as db
 
-== The default: one call, every body ==
+== Small neighbourhood: one call, every body ==
 
 agent -> api : retrieve_context(anchor)
 api -> db : approved nodes for this team
 db --> api : nodes
-api -> api : bounded traversal\n(hops, hub cutoff)
-api --> agent : neighbourhood + every body\n**~2,300 tokens for 5 nodes**
+api -> api : bounded traversal (hops, hub cutoff)\nordered: **distance, then who approved it, then tier**
+api --> agent : neighbourhood + every body\n**~400 tokens for 2 nodes**
 
 note right of agent
-  One round trip, nothing wasted on
-  a second call. The right default -
-  and it bills for bodies the agent
-  would have skipped given titles.
+  One round trip, nothing wasted on a
+  second call. The right default when
+  the whole thing is cheap.
 end note
 
-== The alternative: see the price before paying it ==
+== Large neighbourhood: the SERVER switches to an index ==
 
-agent -> api : retrieve_context(anchor, mode=index)
-api -> api : the SAME traversal,\nserved from the SAME cache entry
-api --> agent : ids, titles, tiers, tags,\nper-node token cost\n**~40 tokens**
+agent -> api : retrieve_context(anchor)
+api -> api : same traversal, same cache entry.\nover AGENTHIVE_AUTO_INDEX_OVER (800)?
+api --> agent : ids, titles, tiers, tags,\nper-node token cost\n**~40 tokens**, auto_index: true
 
 note right of agent
-  Now the agent can choose. Tags
-  narrow it further without reading
-  a single body.
+  **The agent did not ask for this.**
+  Index mode was opt-in first, and in
+  practice nothing ever opted in - an
+  agent cannot know a response is
+  expensive until it has paid for it.
+  So the decision moved server-side,
+  where the size is already known.
 end note
 
-agent -> api : fetch_nodes([one id])
+agent -> api : fetch_nodes([the one id worth reading])
 api -> db : approved nodes for this team
 db --> api : nodes
 api --> agent : just that body\n**~460 tokens**
@@ -49,8 +52,15 @@ api --> agent : just that body\n**~460 tokens**
 note over agent, api
   **500 against 2,300.** The saving is the four bodies never sent.
   An agent that fetches all five has saved nothing and spent an
-  extra round trip - which is why retrieve_context stays the
-  default, and why the metrics report both halves separately.
+  extra round trip, so the metrics report both halves separately
+  and the dashboard can say the layer is not earning its keep.
+end note
+
+note over api
+  Ordering decides what an agent reads first, and once a budget
+  bites, what it reads at all. A rule-approved note sorts below a
+  human-approved one at the same distance, so it is first off the
+  end: being wrong costs ranking, not correctness.
 end note
 
 @enduml

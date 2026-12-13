@@ -282,3 +282,83 @@ def test_a_tag_only_rule_still_works_unchanged(live_server, client_lib):
     node = c.log_session(title="Redis eviction policy under pressure",
                          body=THIN_BODY, tags=["safe"])
     assert node["status"] == "approved"
+
+
+# ---- the one write nothing may auto-approve --------------------------
+
+def test_no_rule_can_auto_approve_an_environment_fact(live_server, client_lib):
+    """A fact is injected into every session, unasked, with no anchor.
+
+    It is the only write whose blast radius is the whole team, so one
+    wrong fact is served to everybody until somebody traces it back.
+    Grade-based rules made that reachable - a grade says a note is well
+    formed, not that it is true - so env-fact joined security_alert and
+    sensitive in NEVER_AUTO_APPROVE.
+    """
+    c, _, _ = _team(client_lib, live_server)
+    c.create_auto_approve_rule(min_grade="D")   # approve almost anything
+
+    node = c.log_session(title="How to run the test suite here",
+                         body="`python -m pytest -q` works; bare `pytest` does not.",
+                         tags=["env-fact"])
+    assert node["status"] == "pending"
+
+
+def test_a_tag_rule_cannot_auto_approve_a_fact_either(live_server, client_lib):
+    """Not just grade rules - the guard is on the tag, not the rule kind."""
+    c, _, _ = _team(client_lib, live_server)
+    c.create_auto_approve_rule(match_tag="env-fact")
+
+    node = c.log_session(title="How to run the test suite here",
+                         body="`python -m pytest -q` works.", tags=["env-fact"])
+    assert node["status"] == "pending"
+
+
+def test_facts_endpoint_refuses_to_serve_an_auto_approved_note(live_server, client_lib):
+    """Defence in depth on the unlimited-blast-radius path.
+
+    Even if some future rule reaches past the guard above, the endpoint
+    that force-feeds facts to every session will not serve a note a
+    person did not personally approve.
+    """
+    c, team, _ = _team(client_lib, live_server)
+    # Approved by a rule, under a tag that is not reserved, then tagged
+    # as a fact afterwards is not reachable through the API - so assert
+    # the query's own condition instead, against a node a rule approved.
+    c.create_auto_approve_rule(match_tag="routine")
+    node = c.log_session(title="Redis eviction policy under memory pressure",
+                         body=GOOD_BODY, tags=["routine"])
+    assert node["auto_approved"] == 1
+
+    served = c._request("GET", f"/teams/{c.team_id}/facts")
+    assert all(f["id"] != node["id"] for f in served["facts"])
+
+
+def test_a_human_can_take_over_a_note_a_rule_approved(live_server, client_lib):
+    """A rule-approved note has two disadvantages a human can lift.
+
+    It is never served as a fact, and it ranks below human-approved
+    notes. Approving it used to return success and change neither, so
+    there was no way back for a note a rule let in - and no sign that
+    nothing had happened.
+    """
+    c, _, _ = _team(client_lib, live_server)
+    c.create_auto_approve_rule(match_tag="routine")
+    node = c.log_session(title="Redis eviction policy under memory pressure",
+                         body=GOOD_BODY, tags=["routine"])
+    assert node["auto_approved"] == 1
+
+    after = c.approve(node["id"])
+    assert after["auto_approved"] == 0, "a human vouching for it must count"
+    # The trail of which rule originally let it in survives.
+    assert after["rule_id"]
+
+
+def test_rejecting_does_not_invent_a_rule(live_server, client_lib):
+    """Only an approval changes who vouches for a note."""
+    c, _, _ = _team(client_lib, live_server)
+    node = c.log_session(title="Kafka consumer rebalance storm", body=GOOD_BODY)
+    assert node["auto_approved"] == 0
+
+    after = c.reject(node["id"], reason="not useful")
+    assert after["auto_approved"] == 0

@@ -1266,10 +1266,27 @@ class Store:
         return self.get_memory(node_id)
 
     def review(self, node_id: str, approve: bool, reviewed_by: str, reason: str = ""):
+        """A person rules on a node.
+
+        Approving clears `auto_approved`, which matters in two places
+        that are easy to miss. A fact a rule approved is never served
+        (the facts endpoint refuses them), and a rule-approved note
+        ranks below a human-approved one in retrieval. Without this,
+        an admin approving such a node got a success response and no
+        change in behaviour: the fact stayed unserved and the note
+        stayed ranked low, with nothing to say why.
+
+        `rule_id` is kept, so the trail still shows which rule let it
+        in originally. What changes is who vouches for it now.
+        """
         status = "approved" if approve else "rejected"
+        # Only an approval changes who vouches for it. A rejection must
+        # leave auto_approved exactly as it was - writing a 1 there on
+        # every human rejection would invent a rule that never existed.
+        clear_auto = ", auto_approved = 0" if approve else ""
         self.backend.execute(
             "UPDATE memory_nodes SET status = ?, reviewed_at = ?, reviewed_by = ?, "
-            "reject_reason = ? WHERE id = ?",
+            f"reject_reason = ?{clear_auto} WHERE id = ?",
             (status, now(), reviewed_by, reason, node_id),
         )
         node = self.get_memory(node_id)
@@ -1453,6 +1470,13 @@ class Store:
             "FROM memory_nodes n "
             "WHERE n.team_id = ? AND n.status = 'approved' "
             "  AND n.tags LIKE ? "
+            # Belt and braces with governance.NEVER_AUTO_APPROVE, which
+            # already stops a rule approving a fact. This path is the one
+            # with unlimited blast radius - every session, unasked - so it
+            # refuses to serve anything a person did not personally
+            # approve, whatever some future rule decides it is allowed to
+            # wave through.
+            "  AND n.auto_approved = 0 "
             "  AND NOT EXISTS (SELECT 1 FROM memory_feedback f "
             "                   WHERE f.node_id = n.id AND f.verdict = 'contradicted') "
             "ORDER BY confirmations DESC, n.created_at ASC LIMIT ?",

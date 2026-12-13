@@ -4,24 +4,30 @@
 LAYOUT_WITH_LEGEND()
 title AgentHive - Container Diagram
 
-Person(admin, "Team Admin", "Reviews the queue and the disputed list, accepts or ignores proposals")
+Person(admin, "Team Admin", "Works the queue, sets rules, resolves disputes")
 Person(member, "Team Member", "Runs a coding-agent session")
 
 System_Ext(coding_agent, "Coding Agent Session", "Retrieval at session start, feedback on notes used, log at the end")
-System_Ext(plugin, "AgentHive Plugin", "Harness hooks, outside the agent's loop - facts, tool-usage evidence, session-end backstop")
+System_Ext(plugin, "AgentHive Plugin", "Harness hooks, outside the agent's loop - facts in, tool usage and measured session cost out, session-end backstop")
 System_Ext(otel_backend, "OTLP Backend", "Jaeger, Tempo or any OTLP/HTTP backend")
 System_Ext(prometheus, "Prometheus", "Scrapes on an interval")
 
 System_Boundary(agenthive, "AgentHive") {
-  Container(api, "AgentHive Service", "Python 3.11, stdlib http.server", "Auth and rate limiting; the approval gate, which strips author-marked private blocks before storage and holds reserved-tag writes for human review; retrieval by bounded traversal, resolved by exact title then human-recorded alias then token fallback, and served full or as an index depending on size; environment facts injected without an anchor; a measurement holdout that withholds memory from a deterministic share of sessions and says so; the review UI; metrics; OpenTelemetry spans")
-  ContainerDb(db, "Memory Store", "SQLite file or PostgreSQL", "Teams, users, agents and tasks; tiered memory nodes (pending / approved / rejected) with the verdicts later sessions passed on them; anchor aliases; the per-retrieval access log; the aggregated miss log; pooled tool-usage evidence; and one row per agent session, which is what makes 'did memory help' answerable at all")
+  Container(api, "AgentHive Service", "Python 3.11, stdlib http.server", "Auth and rate limiting. The write gate, in order: a title retrieval could never match is refused; a definition another system owns is refused with a pointer; private blocks are stripped before storage; the note is graded; a reserved tag (security_alert, sensitive, env-fact) reaches a human whatever any rule says. Retrieval by bounded traversal, ordered by distance then by who approved it then by tier, served whole or as an index depending on size. A holdout that withholds memory from a deterministic share of sessions and says so")
+  Container(pricing, "Price catalogue", "pricing.py - data, not constants", "Provider-scoped, effective-dated rates per token kind. Prices the cache write and per-turn re-read a session preamble really costs, which is several times the naive count. An unknown model prices as unavailable, never as zero")
+  Container(insights, "Proposal layer", "insights.py - arithmetic only", "Gaps, missing links, tier promotions, mineable rules, review triage, tool pruning, right-sizing. Proposals only: nothing here applies itself, because a proposal that did would route around the gate")
+  Container(ui, "Review UI", "One HTML file, no build step", "Four hash-routed views: sign in, the queue, team administration, try a retrieval. The queue is keyboard-first with bulk approve/reject and undo, ordered by grade or by what is waited on, and served no-store so a browser cannot hold a copy older than the API")
+  ContainerDb(db, "Memory Store", "SQLite file or PostgreSQL", "Teams, users, agents and tasks. Tiered memory nodes (pending / approved / rejected) carrying their usefulness grade, who approved them, and the verdicts later sessions passed. Anchor aliases, the per-retrieval access log, the aggregated miss log, pooled tool-usage evidence, one row per agent session, and measured per-session usage read from the harness's own transcripts")
   ContainerDb(cache, "Rate Limiter + Retrieval Cache", "In-memory (single replica) or Redis (shared)", "Per-token rate-limit counters; one cached traversal per anchor serving both disclosure modes, invalidated on anything that changes what retrieval would return - including a rejection, which used to be missed")
 }
 
 Rel(member, coding_agent, "Runs")
 Rel(coding_agent, api, "Retrieve, fetch, gaps, feedback, log", "HTTPS/JSON, X-API-Key")
-Rel(plugin, api, "Facts, tool usage, unsummarised sessions", "HTTPS/JSON, X-API-Key")
-Rel(admin, api, "Reviews, resolves disputes, configures rules and aliases", "HTTPS")
+Rel(plugin, api, "Facts, tool usage, measured usage, unsummarised sessions", "HTTPS/JSON, X-API-Key")
+Rel(admin, ui, "Reviews, in bulk and with undo", "HTTPS")
+Rel(ui, api, "The same API as everything else", "HTTPS/JSON")
+Rel(api, pricing, "Prices a usage record, and a preamble over its turns", "in-process")
+Rel(api, insights, "Asks what the graph suggests about itself", "in-process")
 Rel(api, db, "Reads/writes", "SQL")
 Rel(api, cache, "Rate-limit checks, cache lookups and writes", "in-process, or Redis protocol")
 Rel(api, otel_backend, "Exports spans when tracing is enabled", "OTLP/HTTP")

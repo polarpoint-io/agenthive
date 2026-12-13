@@ -4,21 +4,31 @@
 LAYOUT_WITH_LEGEND()
 title AgentHive - System Context
 
-Person(admin, "Team Admin", "Reviews pending memory, resolves disputed notes, manages users and rules")
+Person(admin, "Team Admin", "Works the review queue in bulk, sets the rules that let some of it skip review, resolves disputed notes, manages users")
 Person(member, "Team Member", "Runs a coding-agent session against the team's memory")
 
-System(agenthive, "AgentHive", "Shared, reviewed memory graph for a team of coding agents. Team-scoped, bounded retrieval by traversal, disclosed in layers, and able to say whether any of it is helping")
+System(agenthive, "AgentHive", "Shared, reviewed memory graph for a team of coding agents. Bounded retrieval by traversal, ordered by relevance then by who vouched for a note; every note graded for what an agent could do with it; costs priced in money rather than counted in tokens")
 
 System_Ext(coding_agent, "Coding Agent Session", "Claude Code, VS Code or Cursor. Retrieves team context, reports back on notes it used, and logs what it learned")
-System_Ext(plugin, "AgentHive Plugin", "Harness hooks running outside the agent's loop: injects known facts at session start, pools tool-usage evidence, and backstops a session that ended without logging")
+System_Ext(plugin, "AgentHive Plugin", "Harness hooks outside the agent's loop: injects known facts at session start, pools tool-usage evidence, backstops a session that ended without logging, and reads the harness's own transcript to report what it really cost")
+System_Ext(owners, "Systems that own a definition", "A semantic layer, a migration, an SLO repo. AgentHive refuses to store a copy of what these own")
 System_Ext(otel_backend, "OTLP Backend", "Jaeger, Tempo, or any OTLP/HTTP-compatible tracing backend")
-System_Ext(prometheus, "Prometheus", "Scrapes token, disclosure, review-queue and evidence metrics")
+System_Ext(prometheus, "Prometheus", "Scrapes cost, disclosure, grade, review-queue and evidence metrics, every per-team series labelled with team")
 
 Rel(member, coding_agent, "Runs")
 Rel(coding_agent, agenthive, "Retrieve, fetch, report gaps, confirm or contradict, log", "HTTPS/JSON")
-Rel(plugin, agenthive, "Fetches facts, reports tool usage, records unsummarised sessions", "HTTPS/JSON")
-Rel(admin, agenthive, "Reviews the queue and the disputed list, accepts or ignores proposals", "HTTPS")
+Rel(plugin, agenthive, "Fetches facts, reports tool usage and measured session cost, records unsummarised sessions", "HTTPS/JSON")
+Rel(admin, agenthive, "Reviews in bulk, undoes mistakes, configures rules, aliases and authorities", "HTTPS")
+Rel(agenthive, owners, "Points writers at these rather than copying them", "a refusal with an address")
 Rel(agenthive, otel_backend, "Exports one trace per request when tracing is enabled", "OTLP/HTTP")
 Rel(prometheus, agenthive, "Scrapes", "HTTP GET /metrics")
+
+note right of agenthive
+  The measured-cost path is the only evidence here that
+  AgentHive did not generate about itself: the plugin reads
+  what the provider actually billed, and reports sessions
+  with and without memory as separate arms. It is allowed
+  to come out against us.
+end note
 
 @enduml

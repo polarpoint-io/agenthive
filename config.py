@@ -25,6 +25,25 @@ def _int(name: str, default: int) -> int:
         return default
 
 
+def _authorities(name: str) -> dict:
+    """`domain=where, domain=where` -> {domain: where}.
+
+    Unknown domains are dropped rather than rejected: a typo should
+    cost that one entry, not stop the service booting.
+    """
+    raw = os.environ.get(name) or ""
+    known = ("metric", "schema", "slo")
+    out = {}
+    for part in raw.split(","):
+        if "=" not in part:
+            continue
+        domain, _, where = part.partition("=")
+        domain, where = domain.strip().lower(), where.strip()
+        if domain in known and where:
+            out[domain] = where
+    return out
+
+
 def _float(name: str, default: float) -> float:
     val = os.environ.get(name)
     if val is None or val == "":
@@ -77,6 +96,17 @@ class Config:
     # problem. Set false to warn without refusing.
     reject_unfindable_titles: bool = _bool(
         "AGENTHIVE_REJECT_UNFINDABLE_TITLES", True)
+
+    # Domains whose definitions belong to another system, and where the
+    # real one lives. A note that defines one of these is refused with a
+    # pointer, rather than stored as a second copy that nothing updates.
+    #
+    # Off unless configured: AgentHive cannot guess that you run a
+    # semantic layer, and refusing writes on a guess is worse than
+    # storing them. Format is domain=where, comma separated, e.g.
+    #   AGENTHIVE_AUTHORITIES="metric=the dbt semantic layer,slo=the SLO repo"
+    # Recognised domains: metric, schema, slo.
+    authorities: dict = _authorities("AGENTHIVE_AUTHORITIES")
 
     # --- the holdout ----------------------------------------------------
     # A percentage of sessions that get NO memory, so that "did memory

@@ -30,6 +30,10 @@ _MIN_TOKEN_LEN = 2
 # Applied only when the anchor was not an exact title. Exact matches keep
 # the hop and hub limits the caller asked for.
 _FALLBACK_MAX_NODES = 8
+# Collect a wider pool than we serve, so the ranking has something to
+# choose from. Capping at the serving size meant whatever traversal
+# reached first was what you got, ranked or not.
+_FALLBACK_COLLECT_MAX = 64
 _FALLBACK_MAX_STARTS = 3
 _STOPWORDS = frozenset({
     "a", "an", "the", "and", "or", "of", "to", "for", "in", "on", "with",
@@ -163,10 +167,50 @@ def resolve_with_kind(graph: dict, anchor_title: str, aliases=None) -> tuple:
     return starts, "fallback"
 
 
-def traverse(graph: dict, anchor_title: str, hops: int = 2, hub_cutoff: int = 15) -> list:
-    """BFS from anchor. A hub node (out-degree > hub_cutoff) is still
-    included as a direct neighbor if reached, but traversal doesn't
-    continue THROUGH it past depth 0."""
+# How a served neighbourhood is ordered.
+#
+# Until now it came back in raw BFS order, which is distance from the
+# anchor and then alphabetical by slug. Distance is a real relevance
+# signal and stays first. Alphabetical is not a signal at all, and it
+# was deciding which notes an agent read first and - once a budget
+# bites - which ones it saw at all.
+#
+# So the alphabetical tie-break is replaced by two that mean something,
+# in this order:
+#
+#   1. DEPTH. Closeness to the anchor. Nothing outranks relevance; a
+#      heavily-used note three hops away is still three hops away.
+#   2. WHO APPROVED IT. A person, or a rule. Tier measures use and a
+#      rule-approved note can accumulate use without anyone ever having
+#      read it, so provenance is checked first. This is what makes
+#      auto-approval safe to widen: being wrong costs ranking rather
+#      than correctness, because the rule-approved note is the one that
+#      falls off the end of a budget.
+#   3. TIER. Among notes equally close and equally vouched for, the one
+#      the team actually uses. L3 before L2 before L1.
+#
+# Title last, so the order is total and two runs over the same graph
+# agree.
+_TIER_RANK = {"L3": 0, "L2": 1, "L1": 2}
+
+
+def _rank(node: dict, depth: int) -> tuple:
+    """Sort key for one node in a served neighbourhood."""
+    by_a_person = 0 if not node.get("auto_approved") else 1
+    tier = _TIER_RANK.get(node.get("tier"), len(_TIER_RANK))
+    return (depth, by_a_person, tier, node.get("title") or "")
+
+
+def traverse_with_depth(graph: dict, anchor_title: str, hops: int = 2,
+                         hub_cutoff: int = 15) -> list:
+    """BFS from anchor, returning (node, depth) pairs.
+
+    Depth is how many links away a note is, which is the closest thing
+    this algorithm has to a relevance score. `traverse` discarded it,
+    so nothing downstream could tell a note one hop from the anchor
+    from one three hops away - and ordering is where that distinction
+    pays.
+    """
     from collections import deque
 
     anchor = slug(anchor_title)
@@ -176,7 +220,7 @@ def traverse(graph: dict, anchor_title: str, hops: int = 2, hub_cutoff: int = 15
 
     visited = {anchor}
     frontier = deque([(anchor, 0)])
-    order = [anchor]
+    order = [(anchor, 0)]
 
     while frontier:
         node, depth = frontier.popleft()
@@ -188,10 +232,18 @@ def traverse(graph: dict, anchor_title: str, hops: int = 2, hub_cutoff: int = 15
             if neighbor in visited:
                 continue
             visited.add(neighbor)
-            order.append(neighbor)
+            order.append((neighbor, depth + 1))
             frontier.append((neighbor, depth + 1))
 
-    return [by_slug[s] for s in order]
+    return [(by_slug[s], d) for s, d in order]
+
+
+def traverse(graph: dict, anchor_title: str, hops: int = 2, hub_cutoff: int = 15) -> list:
+    """BFS from anchor. A hub node (out-degree > hub_cutoff) is still
+    included as a direct neighbor if reached, but traversal doesn't
+    continue THROUGH it past depth 0."""
+    return [node for node, _ in
+            traverse_with_depth(graph, anchor_title, hops, hub_cutoff)]
 
 
 def retrieve(approved_nodes: list, anchor_title: str, hops: int = 2,
@@ -204,19 +256,38 @@ def retrieve(approved_nodes: list, anchor_title: str, hops: int = 2,
     # unbounded treatment - the fallback cap exists to stop a vague guess
     # dragging in the graph, and an alias is not a guess.
     exact = kind in ("exact", "alias")
-    neighborhood = []
-    seen = set()
+
+    # Collect every candidate first, keeping the SMALLEST depth each was
+    # reached at. Two things were wrong with doing this as we went:
+    #
+    #   - with several fallback starts, the first sighting won the depth,
+    #     so a node one hop from start B kept the three it had from start
+    #     A, and sorted as though it were distant;
+    #   - the cap was applied during collection, so ranking could only
+    #     reorder whichever arbitrary set traversal happened to reach
+    #     first. A human-approved L3 neighbour could be discarded before
+    #     the ranking that exists to keep it ever ran.
+    #
+    # Work stays bounded: the walk itself is bounded by hops and the hub
+    # cutoff, and _FALLBACK_COLLECT_MAX stops a vague anchor dragging in
+    # the graph before we have anything to rank.
+    best_depth = {}
+    nodes_by_id = {}
     for start in starts:
         title = graph["by_slug"][start]["title"]
-        for node in traverse(graph, title, hops, hub_cutoff):
-            if node["id"] in seen:
-                continue
-            seen.add(node["id"])
-            neighborhood.append(node)
-            if not exact and len(neighborhood) >= _FALLBACK_MAX_NODES:
-                break
-        if not exact and len(neighborhood) >= _FALLBACK_MAX_NODES:
+        for node, depth in traverse_with_depth(graph, title, hops, hub_cutoff):
+            node_id = node["id"]
+            nodes_by_id.setdefault(node_id, node)
+            if node_id not in best_depth or depth < best_depth[node_id]:
+                best_depth[node_id] = depth
+        if not exact and len(best_depth) >= _FALLBACK_COLLECT_MAX:
             break
+
+    ranked = sorted(((nodes_by_id[i], d) for i, d in best_depth.items()),
+                    key=lambda pair: _rank(*pair))
+    if not exact:
+        ranked = ranked[:_FALLBACK_MAX_NODES]
+    neighborhood = [node for node, _ in ranked]
 
     total_chars = sum(len(n["body"]) for n in neighborhood)
     vault_chars = sum(len(n["body"]) for n in approved_nodes) or 1

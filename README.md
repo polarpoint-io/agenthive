@@ -26,6 +26,8 @@ the concept/reference doc; that one is the "do this, in this order" doc.
 [Progressive disclosure](#progressive-disclosure) ·
 [What a session costs](#what-a-session-actually-costs) ·
 [Findable titles](#findable-titles) ·
+[Retrieval order](#what-order-a-neighbourhood-comes-back-in) ·
+[What not to remember](#what-agenthive-should-not-remember) ·
 [Reserved tags](#reserved-tags) ·
 [Withholding content](#withholding-content-from-a-memory-node)
 
@@ -81,6 +83,17 @@ PR.
 ![System Context](docs/diagrams/c4-context.svg)
 
 ![Container Diagram](docs/diagrams/c4-container.svg)
+
+And the write gate itself - what happens to a note between
+`log_session` and the graph, in strict order. Everything on this path
+is deterministic: string tests and table lookups, no model.
+
+![The write gate](docs/diagrams/write-gate.svg)
+
+> **Note on the C4 pair.** `c4-context.svg` and `c4-container.svg` are
+> rendered from sources that are ahead of them: current C4-PlantUML
+> needs a newer PlantUML than some toolchains ship. Re-render with
+> `make -C docs/deck diagrams PLANTUML=/path/to/plantuml.jar`.
 
 ## What it actually does
 
@@ -794,6 +807,61 @@ its reasons, orderable, and counted in
 `agenthive_approved_nodes_by_usefulness` - which is the shape of what
 the graph is actually worth.
 
+## What order a neighbourhood comes back in
+
+Three keys, in this order:
+
+| | | |
+|---|---|---|
+| 1 | **Distance from the anchor** | The only relevance signal this algorithm has. Nothing outranks it - a heavily used note three hops away is still three hops away |
+| 2 | **Who approved it** | A person before a rule. Tier measures *use*, and a rule-approved note can accumulate use without anyone ever having read it, so provenance is checked first |
+| 3 | **Tier** | Among notes equally close and equally vouched for, the one the team actually uses. L3, then L2, then L1 |
+
+Title last, so the order is total and two runs over the same graph
+agree.
+
+Until this, the order was raw traversal order: distance, then
+*alphabetical by slug*. Distance is real. Alphabetical is not a signal
+at all, and it was deciding which notes an agent read first and - once
+a token budget bites - which it saw at all. A note called "Aardvark"
+outranked a human-approved, heavily used one called "Zebra" purely by
+name.
+
+The second key is what makes auto-approval safe to widen. A
+rule-approved note now sorts below a human-approved one at the same
+distance, so it is the one that falls off the end of a budget: being
+wrong costs **ranking**, not correctness. That is a better place to
+put the risk than a stricter filter on the way in.
+
+## What AgentHive should not remember
+
+Some facts have an owner, and it is not this service. A metric
+definition lives in the semantic layer; an SLO lives wherever the
+alerts are. Storing a copy here produces a second definition that
+nothing updates - it goes stale silently, and an agent served it cannot
+tell it is a copy, so it acts on last quarter's definition of revenue.
+
+Tell AgentHive who owns what and it will refuse those writes with a
+pointer instead:
+
+```bash
+AGENTHIVE_AUTHORITIES="metric=the dbt semantic layer (models/semantic/),slo=the SLO repo"
+```
+
+Recognised domains are `metric`, `schema` and `slo`. **Off unless
+configured** - AgentHive cannot guess that you run a semantic layer,
+and refusing writes on a guess is worse than storing them.
+
+The check is deliberately narrow: the defining verb and the subject
+have to sit in the **same sentence**, with the subject just before the
+verb - which is what "X is defined as Y" looks like. "The revenue dashboard was down for an
+hour before we found it" is an engineering note and writes normally;
+"ARR is defined as net new plus expansion minus churn" is a competing
+definition and does not. Watch
+`agenthive_owned_elsewhere_total{domain}` - a high rate for one domain
+usually means people cannot find the real definition, which is worth
+fixing upstream rather than here.
+
 ## Reviewing pending memory
 
 Open `http://127.0.0.1:8790/ui` in a browser (or wherever you've deployed
@@ -1260,7 +1328,7 @@ Unscoped: `GET /healthz`, `GET /metrics`, `GET /ui`.
 - `helm/agenthive/` - Kubernetes Helm chart (see its own README.md)
 - `.github/workflows/build.yml` - test, smoke-test the images, package the chart, and on `main` publish the images then the chart
 - `Makefile`, `.releaserc.json`, `commitlint.config.js`, `package.json` - the same local build/release tooling used across polarpoint-io
-- `docs/diagrams/` - C4 Context/Container diagrams and the retrieval/improvement flows (PlantUML source + rendered SVG)
+- `docs/diagrams/` - C4 Context/Container, the write gate, and the retrieval/improvement flows (PlantUML source + rendered SVG)
 - `docs/deck/` - the Marp deck, `make -C docs/deck` to build
 - `experiments/` - the benchmark harness: runs the same tasks with and without AgentHive and reports the difference with confidence intervals (see `experiments/README.md`)
 - `scripts/diagnose_tokens.py` - reads `/metrics` and tells you which number actually means a saving

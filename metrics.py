@@ -447,6 +447,15 @@ TITLE_QUALITY = Histogram(
     "explains a graph that feels useless.",
     buckets=(10, 20, 30, 40, 50, 65, 80, 90, 100), labelnames=["team"], registry=REGISTRY,
 )
+OWNED_ELSEWHERE = Counter(
+    "agenthive_owned_elsewhere_total",
+    "Writes refused because they defined something another system owns "
+    "- a metric, a schema, an SLO. Each one is a stale second copy that "
+    "did not get created. A high rate for one domain usually means "
+    "people cannot find the real definition, which is worth fixing "
+    "upstream rather than here.",
+    ["team", "domain"], registry=REGISTRY,
+)
 TITLES_REFUSED = Counter(
     "agenthive_unfindable_titles_total",
     "Writes refused because retrieval could never have matched the "
@@ -965,3 +974,8 @@ def record_usefulness(graded: dict, team: str = "") -> None:
     grade = graded.get("grade")
     if grade:
         _m(USEFULNESS_GRADE, team, grade=grade).inc()
+
+
+def record_owned_elsewhere(domain: str, team: str = "") -> None:
+    """A write refused because another system owns that definition."""
+    _m(OWNED_ELSEWHERE, team, domain=str(domain)[:20]).inc()
