@@ -1,3 +1,17 @@
+# [1.16.0](https://github.com/polarpoint-io/agenthive/compare/v1.15.1...v1.16.0) (2026-12-13)
+
+
+### Bug Fixes
+
+* address review on [#16](https://github.com/polarpoint-io/agenthive/issues/16) - all four findings were real ([a1ba23c](https://github.com/polarpoint-io/agenthive/commit/a1ba23c5c3bdf705ae03b39c79596212b07bbd5d))
+
+
+### Features
+
+* authorities and fact guard ([5b3be14](https://github.com/polarpoint-io/agenthive/commit/5b3be146e7140e4af75544b5c26f43c4a1be1fec))
+* **governance:** close the fact hole, and stop copying facts that belong elsewhere ([83ed2d3](https://github.com/polarpoint-io/agenthive/commit/83ed2d3523be930050cacb61e92a4513170b58f1))
+* **retrieval:** order a neighbourhood by relevance, provenance and use ([3760c11](https://github.com/polarpoint-io/agenthive/commit/3760c11b60565a204ab59b025270d7419fae3687))
+
 ## [1.15.1](https://github.com/polarpoint-io/agenthive/compare/v1.15.0...v1.15.1) (2026-12-10)
 
 
