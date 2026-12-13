@@ -26,6 +26,7 @@ the concept/reference doc; that one is the "do this, in this order" doc.
 [Progressive disclosure](#progressive-disclosure) ·
 [What a session costs](#what-a-session-actually-costs) ·
 [Findable titles](#findable-titles) ·
+[Retrieval order](#what-order-a-neighbourhood-comes-back-in) ·
 [What not to remember](#what-agenthive-should-not-remember) ·
 [Reserved tags](#reserved-tags) ·
 [Withholding content](#withholding-content-from-a-memory-node)
@@ -794,6 +795,32 @@ backtick would lose real knowledge. It is recorded, shown in review with
 its reasons, orderable, and counted in
 `agenthive_approved_nodes_by_usefulness` - which is the shape of what
 the graph is actually worth.
+
+## What order a neighbourhood comes back in
+
+Three keys, in this order:
+
+| | | |
+|---|---|---|
+| 1 | **Distance from the anchor** | The only relevance signal this algorithm has. Nothing outranks it - a heavily used note three hops away is still three hops away |
+| 2 | **Who approved it** | A person before a rule. Tier measures *use*, and a rule-approved note can accumulate use without anyone ever having read it, so provenance is checked first |
+| 3 | **Tier** | Among notes equally close and equally vouched for, the one the team actually uses. L3, then L2, then L1 |
+
+Title last, so the order is total and two runs over the same graph
+agree.
+
+Until this, the order was raw traversal order: distance, then
+*alphabetical by slug*. Distance is real. Alphabetical is not a signal
+at all, and it was deciding which notes an agent read first and - once
+a token budget bites - which it saw at all. A note called "Aardvark"
+outranked a human-approved, heavily used one called "Zebra" purely by
+name.
+
+The second key is what makes auto-approval safe to widen. A
+rule-approved note now sorts below a human-approved one at the same
+distance, so it is the one that falls off the end of a budget: being
+wrong costs **ranking**, not correctness. That is a better place to
+put the risk than a stricter filter on the way in.
 
 ## What AgentHive should not remember
 

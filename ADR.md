@@ -573,3 +573,29 @@ narrow by construction, because an engineering note that merely
 mentions revenue must still write normally. A refusal that does not say
 where the real definition lives only moves the problem, so the message
 names it.
+
+
+## Tier was descriptive; now it decides something
+
+Tiers existed and were computed - L1 to L3, promoted by distinct users
+and retrievals - and then nothing read them. Retrieval returned a
+neighbourhood in raw traversal order: distance from the anchor, then
+alphabetical by slug.
+
+Distance is a genuine relevance signal and keeps its place at the
+front. Alphabetical is not a signal at all, and it was doing real
+work: deciding reading order, and deciding what survived a token
+budget. A note called "Aardvark" outranked a human-approved L3 note
+called "Zebra" on the strength of its first letter.
+
+The tie-break is now provenance, then tier. Provenance comes first
+deliberately: tier measures *use*, and a rule-approved note can
+accumulate use without a person ever having read it, so "popular"
+cannot stand in for "vouched for".
+
+That ordering is the answer to a question left open when grade-based
+auto-approval went in - how to widen it without widening the risk. A
+rule-approved note now sorts below a human-approved one at equal
+distance, so it is first off the end of a budget. Being wrong costs
+ranking rather than correctness, which is a better place for the risk
+than an ever-stricter filter on the way in.
