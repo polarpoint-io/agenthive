@@ -1453,6 +1453,13 @@ class Store:
             "FROM memory_nodes n "
             "WHERE n.team_id = ? AND n.status = 'approved' "
             "  AND n.tags LIKE ? "
+            # Belt and braces with governance.NEVER_AUTO_APPROVE, which
+            # already stops a rule approving a fact. This path is the one
+            # with unlimited blast radius - every session, unasked - so it
+            # refuses to serve anything a person did not personally
+            # approve, whatever some future rule decides it is allowed to
+            # wave through.
+            "  AND n.auto_approved = 0 "
             "  AND NOT EXISTS (SELECT 1 FROM memory_feedback f "
             "                   WHERE f.node_id = n.id AND f.verdict = 'contradicted') "
             "ORDER BY confirmations DESC, n.created_at ASC LIMIT ?",

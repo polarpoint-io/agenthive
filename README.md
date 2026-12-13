@@ -26,6 +26,7 @@ the concept/reference doc; that one is the "do this, in this order" doc.
 [Progressive disclosure](#progressive-disclosure) ·
 [What a session costs](#what-a-session-actually-costs) ·
 [Findable titles](#findable-titles) ·
+[What not to remember](#what-agenthive-should-not-remember) ·
 [Reserved tags](#reserved-tags) ·
 [Withholding content](#withholding-content-from-a-memory-node)
 
@@ -793,6 +794,34 @@ backtick would lose real knowledge. It is recorded, shown in review with
 its reasons, orderable, and counted in
 `agenthive_approved_nodes_by_usefulness` - which is the shape of what
 the graph is actually worth.
+
+## What AgentHive should not remember
+
+Some facts have an owner, and it is not this service. A metric
+definition lives in the semantic layer; an SLO lives wherever the
+alerts are. Storing a copy here produces a second definition that
+nothing updates - it goes stale silently, and an agent served it cannot
+tell it is a copy, so it acts on last quarter's definition of revenue.
+
+Tell AgentHive who owns what and it will refuse those writes with a
+pointer instead:
+
+```bash
+AGENTHIVE_AUTHORITIES="metric=the dbt semantic layer (models/semantic/),slo=the SLO repo"
+```
+
+Recognised domains are `metric`, `schema` and `slo`. **Off unless
+configured** - AgentHive cannot guess that you run a semantic layer,
+and refusing writes on a guess is worse than storing them.
+
+The check is deliberately narrow: a note needs a defining verb *and* a
+subject in a configured domain. "The revenue dashboard was down for an
+hour before we found it" is an engineering note and writes normally;
+"ARR is defined as net new plus expansion minus churn" is a competing
+definition and does not. Watch
+`agenthive_owned_elsewhere_total{domain}` - a high rate for one domain
+usually means people cannot find the real definition, which is worth
+fixing upstream rather than here.
 
 ## Reviewing pending memory
 

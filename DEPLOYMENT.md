@@ -160,6 +160,7 @@ Every setting, with its default. All of them have a working default, so
 | `AGENTHIVE_REJECT_UNFINDABLE_TITLES` | `true` | Refuse a write whose title retrieval could never match. On by default because the failure it prevents is silent: the note is stored and then simply never served. `false` warns instead |
 | `AGENTHIVE_AUTO_REJECT_DUPLICATES` | `true` | Reject a write identical to an approved node |
 | `AGENTHIVE_AUTO_REJECT_BODY_UNDER` | `0` | Reject bodies shorter than this many characters. `0` is off |
+| `AGENTHIVE_AUTHORITIES` | *(unset)* | Domains another system owns, and where: `metric=...,slo=...,schema=...`. A note *defining* one is refused with a pointer rather than stored as a stale second copy. Off unless set |
 
 Grade-based auto-approval is **not** an environment variable - it is a
 per-team rule an admin creates, so one team can loosen the gate without

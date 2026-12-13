@@ -537,3 +537,39 @@ The honest caveat is in the README rather than hidden here: the grade
 is heuristic, computed from the title and body. It measures whether an
 agent could *use* a note, not whether the note is *true*. A team
 turning this on is trading review for speed knowingly.
+
+
+## No grade is high enough to force-feed the team
+
+Grade-based auto-approval opened a hole I did not see when I added it.
+`env-fact` was a reserved tag - tracked and counted - but it was not in
+`NEVER_AUTO_APPROVE`, which held only `security_alert` and `sensitive`.
+So a rule saying "approve anything graded B or better" would happily
+wave through a fact, and a fact is the one write whose blast radius is
+the entire team: injected unasked, with no anchor, into the cached
+prefix of every conversation, until somebody notices and traces it
+back.
+
+The grade says a note is well formed. It does not say the note is
+true. Something served to everybody has to have had a person look at
+it, which is the whole premise of the gate and the one place it cannot
+be negotiable. `env-fact` is now in `NEVER_AUTO_APPROVE`, and the facts
+endpoint independently refuses to serve anything a rule approved -
+belt and braces, because this is the path where being wrong is most
+expensive and least visible.
+
+## Some facts have an owner, and it is not this service
+
+A metric definition belongs to the semantic layer. A copy in AgentHive
+is a second definition that nothing updates: it goes stale silently,
+the two can disagree, and an agent served the copy has no way to tell
+it is a copy.
+
+`AGENTHIVE_AUTHORITIES` lets a team name who owns what, and notes that
+*define* something in a declared domain are refused with a pointer to
+the real thing. Off by default, because AgentHive cannot know your
+stack and refusing writes on a guess is worse than storing them; and
+narrow by construction, because an engineering note that merely
+mentions revenue must still write normally. A refusal that does not say
+where the real definition lives only moves the problem, so the message
+names it.

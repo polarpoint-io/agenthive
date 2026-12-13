@@ -51,7 +51,19 @@ RESERVED_TAGS = frozenset({"decision", "bugfix", "security_alert", "sensitive",
 # way, reachable by anchor.
 MAX_FACT_CHARS = 200
 
-NEVER_AUTO_APPROVE = frozenset({"security_alert", "sensitive"})
+# An env-fact is here for a different reason from the other two, and a
+# more mechanical one: it is the only write whose blast radius is every
+# session on the team. Facts are injected unasked, with no anchor, into
+# the cached prefix of every conversation - so one wrong fact is served
+# to everybody, repeatedly, until somebody notices and traces it back.
+#
+# Grade-based auto-approval made that reachable. A rule saying "approve
+# anything graded B or better" would happily wave through a fact, and
+# the grade measures whether a note is well formed, not whether it is
+# true. A note force-fed to the whole team has to have had a person
+# look at it; that is the entire premise of the gate, and the one place
+# it must not be negotiable.
+NEVER_AUTO_APPROVE = frozenset({"security_alert", "sensitive", "env-fact"})
 
 # The same set, named for what it means on the rejection side. A
 # security_alert must reach a human whichever direction the automation
@@ -449,3 +461,84 @@ def usefulness(title: str, body: str, tags=None, confirmations: int = 0,
     letter, meaning = _grade_for(score)
     return {"score": score, "grade": letter, "meaning": meaning,
             "reasons": reasons, "signals": signals}
+
+
+# ---------------------------------------------------------------------------
+# Facts that belong to another system.
+#
+# Some things have an owner, and it is not this one. A metric definition
+# lives in the semantic layer; a schema lives in the migration; an SLO
+# lives wherever the alerts are configured. When AgentHive stores a copy,
+# three things follow, all bad:
+#
+#   it is a SECOND definition, so the two can disagree;
+#   nothing updates it when the real one changes, so it goes stale
+#   silently;
+#   and an agent served the copy cannot tell it is a copy, so it will
+#   cheerfully act on last quarter's definition of revenue.
+#
+# A wrong note is worse than a missing one, and a stale copy of an
+# authoritative fact is the most reliable way to produce one. So notes
+# that look like definitions are refused with a pointer to where the real
+# thing lives, rather than stored.
+#
+# Off unless a team configures its authorities. AgentHive cannot guess
+# that you run a semantic layer, and refusing writes on a guess would be
+# worse than storing them.
+# ---------------------------------------------------------------------------
+
+#: Shapes that say "this is a definition of a thing owned elsewhere".
+#: Deliberately narrow: a note needs a defining verb AND a subject naming
+#: the owning domain, so an ordinary note that merely mentions revenue is
+#: not caught.
+_DEFINITION = re.compile(
+    r"\b(is (defined|calculated|computed) as|means|is the (sum|count|total|"
+    r"ratio|number) of|equals)\b", re.IGNORECASE)
+
+_OWNED_SUBJECT = {
+    "metric": re.compile(
+        r"\b(arr|mrr|ltv|cac|churn|revenue|bookings|dau|mau|nps|"
+        r"conversion rate|retention|run rate|kpi|metric)\b", re.IGNORECASE),
+    "schema": re.compile(
+        r"\b(column|table|field|schema|primary key|foreign key)\b",
+        re.IGNORECASE),
+    "slo": re.compile(r"\b(slo|sla|error budget|availability target)\b",
+                      re.IGNORECASE),
+}
+
+
+def owned_elsewhere(title: str, body: str, authorities: dict):
+    """Is this note a copy of something another system owns?
+
+    ``authorities`` maps a domain ("metric", "schema", "slo") to where
+    the real definition lives, as a string a human wrote - a URL, a repo
+    path, a tool name. An empty mapping disables this entirely.
+
+    Returns ``{"domain", "authority", "reason"}`` or None. It judges the
+    note, never the author, and it says where to go instead: a refusal
+    that does not tell you where the real thing lives just moves the
+    problem.
+    """
+    if not authorities:
+        return None
+    text = (title or "") + "\n" + (body or "")
+    if not _DEFINITION.search(text):
+        return None
+
+    for domain, pattern in _OWNED_SUBJECT.items():
+        authority = authorities.get(domain)
+        if authority and pattern.search(text):
+            return {
+                "domain": domain,
+                "authority": authority,
+                "reason": (
+                    f"this reads like a {domain} definition, and {domain} "
+                    f"definitions are owned by {authority}. A copy here "
+                    "becomes a second definition that nothing updates: it "
+                    "goes stale, an agent served it cannot tell it is a "
+                    "copy, and a wrong note is worse than a missing one. "
+                    "Record what you LEARNED - why it mattered here, what "
+                    f"broke - and point at {authority} for the definition "
+                    "itself."),
+            }
+    return None

@@ -96,6 +96,39 @@ def live_server_rate_limited(tmp_path):
 
 
 @pytest.fixture()
+def live_server_authorities(tmp_path):
+    """A server that knows some definitions belong to another system.
+
+    Mirrors a team that runs a semantic layer: metric definitions are
+    owned there, so a note defining one is refused with a pointer
+    rather than stored as a second copy nothing updates.
+    """
+    port = _free_port()
+    db_path = str(tmp_path / "test.db")
+    env = dict(os.environ)
+    env["AGENTHIVE_RATE_LIMIT_PER_MINUTE"] = "100000"
+    env["AGENTHIVE_LOG_JSON"] = "true"
+    env["AGENTHIVE_AUTHORITIES"] = (
+        "metric=the dbt semantic layer (models/semantic/),slo=the SLO repo")
+    proc = subprocess.Popen(
+        [sys.executable, "server.py", "--port", str(port), "--db", db_path,
+         "--host", "127.0.0.1"],
+        cwd=ROOT, env=env,
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+    )
+    base_url = f"http://127.0.0.1:{port}"
+    try:
+        _wait_for(base_url + "/healthz")
+        yield base_url
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+
+
+@pytest.fixture()
 def live_server_token_ttl(tmp_path):
     """Same as live_server, but AGENTHIVE_TOKEN_TTL_SECONDS=2 - every token
     minted while this is running expires almost immediately, so

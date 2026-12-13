@@ -728,6 +728,18 @@ class Handler(BaseHTTPRequestHandler):
                   "instead of refusing.)")
         metrics.record_title_quality(quality, team=params["team_id"])
 
+        # Some facts have an owner, and it is not this service. A copy of
+        # a metric or SLO definition becomes a second definition that
+        # nothing updates, and an agent served it cannot tell it is a
+        # copy. Refused with a pointer to the real thing - and only for
+        # domains this team has actually declared an authority for.
+        owned = governance.owned_elsewhere(
+            body["title"], body["body"], CONFIG.authorities)
+        if owned:
+            metrics.record_owned_elsewhere(owned["domain"],
+                                            team=params["team_id"])
+            raise ValueError(owned["reason"])
+
         # Graded, never gated. Retrieval either matches a title or it
         # does not, so a bad title is refused above; what an agent can
         # do with a body is a judgement, and refusing a write over a
