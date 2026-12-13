@@ -1,0 +1,58 @@
+@startuml
+' What happens to a note between log_session and the graph. Everything
+' here is deterministic: string tests and table lookups, no model.
+skinparam backgroundColor transparent
+skinparam shadowing false
+skinparam defaultFontName Helvetica
+skinparam ArrowColor #555555
+skinparam activity {
+  BorderColor #888888
+  BackgroundColor #F5F5F5
+  DiamondBorderColor #888888
+  DiamondBackgroundColor #FAEEDA
+}
+
+title The write gate - in strict order, and why that order
+
+start
+:log_session(title, body, tags);
+
+if (Can retrieval match this title?) then (no)
+  #FFE3E0:**REFUSED**\nRetrieval matches titles and nothing\nelse, so an unfindable note would be\nstored, reviewed, and never served.\nSays what is wrong and suggests a title.;
+  stop
+endif
+
+if (Does another system own this definition?) then (yes)
+  #FFE3E0:**REFUSED**, with a pointer\nA copy of a metric or SLO definition\nis a second definition nothing updates.\nOff unless AGENTHIVE_AUTHORITIES\nnames an owner.;
+  stop
+endif
+
+:Strip <private> blocks\n//before storage, not before review//;
+:Grade A-E for what an agent\ncould do with it\n//recorded, never a gate//;
+
+if (Reserved tag?\nsecurity_alert · sensitive · env-fact) then (yes)
+  #E1F5EE:**A HUMAN, always**\nNo rule and no grade reaches past this.
+  An env-fact is injected into every
+  session unasked - the one write whose
+  blast radius is the whole team.;
+  :status = pending;
+  stop
+endif
+
+if (Deterministic rejection?\nduplicate · trivial · reject rule) then (yes)
+  #FFE3E0:**auto-rejected**, with the reason\nthat is actually true\n//the row and the reason are kept//;
+  stop
+endif
+
+if (An auto-approve rule matches?\ntag AND agent AND min grade) then (yes)
+  #EAF3DE:**approved by a rule**\nranked below human-approved notes
+  at the same distance, so it is first
+  off the end of a token budget;
+  stop
+else (no)
+  :status = pending;
+  #E1F5EE:**the review queue**\nordered by grade, or by what is\nwaited on. Bulk decide, and undo.;
+  stop
+endif
+
+@enduml

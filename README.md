@@ -84,6 +84,17 @@ PR.
 
 ![Container Diagram](docs/diagrams/c4-container.svg)
 
+And the write gate itself - what happens to a note between
+`log_session` and the graph, in strict order. Everything on this path
+is deterministic: string tests and table lookups, no model.
+
+![The write gate](docs/diagrams/write-gate.svg)
+
+> **Note on the C4 pair.** `c4-context.svg` and `c4-container.svg` are
+> rendered from sources that are ahead of them: current C4-PlantUML
+> needs a newer PlantUML than some toolchains ship. Re-render with
+> `make -C docs/deck diagrams PLANTUML=/path/to/plantuml.jar`.
+
 ## What it actually does
 
 - **Guardrail:** every memory an agent writes lands as `pending` (unless
@@ -1316,7 +1327,7 @@ Unscoped: `GET /healthz`, `GET /metrics`, `GET /ui`.
 - `helm/agenthive/` - Kubernetes Helm chart (see its own README.md)
 - `.github/workflows/build.yml` - test, smoke-test the images, package the chart, and on `main` publish the images then the chart
 - `Makefile`, `.releaserc.json`, `commitlint.config.js`, `package.json` - the same local build/release tooling used across polarpoint-io
-- `docs/diagrams/` - C4 Context/Container diagrams and the retrieval/improvement flows (PlantUML source + rendered SVG)
+- `docs/diagrams/` - C4 Context/Container, the write gate, and the retrieval/improvement flows (PlantUML source + rendered SVG)
 - `docs/deck/` - the Marp deck, `make -C docs/deck` to build
 - `experiments/` - the benchmark harness: runs the same tasks with and without AgentHive and reports the difference with confidence intervals (see `experiments/README.md`)
 - `scripts/diagnose_tokens.py` - reads `/metrics` and tells you which number actually means a saving

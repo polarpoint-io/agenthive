@@ -297,6 +297,16 @@ later session confirming it carries it to A.
 
 ---
 
+# The write gate, in order
+
+![The write gate](../diagrams/write-gate.svg)
+
+Each step refuses for a different reason, and the order is the
+argument: findable before owned, owned before graded, and a reserved
+tag before any rule at all.
+
+---
+
 # The grade opens the gate, carefully
 
 An auto-approve rule can require a minimum grade — alone, or with a tag
