@@ -852,8 +852,9 @@ Recognised domains are `metric`, `schema` and `slo`. **Off unless
 configured** - AgentHive cannot guess that you run a semantic layer,
 and refusing writes on a guess is worse than storing them.
 
-The check is deliberately narrow: a note needs a defining verb *and* a
-subject in a configured domain. "The revenue dashboard was down for an
+The check is deliberately narrow: the defining verb and the subject
+have to sit in the **same sentence**, with the subject just before the
+verb - which is what "X is defined as Y" looks like. "The revenue dashboard was down for an
 hour before we found it" is an engineering note and writes normally;
 "ARR is defined as net new plus expansion minus churn" is a competing
 definition and does not. Watch

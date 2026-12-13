@@ -99,3 +99,61 @@ def test_a_normal_note_still_writes_with_authorities_configured(
         title="Kafka consumer rebalance storm",
         body="max.poll.interval.ms was 300000 but the handler took 420s.")
     assert node["status"] == "pending"
+
+
+# ---- the verb and the subject must belong to each other ---------------
+
+def test_an_unrelated_defining_verb_does_not_refuse_the_note():
+    """The false positive that review caught, and my first guard missed.
+
+    The title mentions revenue, the body says "means" about something
+    else entirely. Both matches are real; the connection between them
+    is not. Matching them anywhere in the note refused an ordinary
+    operational write.
+    """
+    assert governance.owned_elsewhere(
+        "Revenue dashboard connection resets",
+        "ECONNRESET means the peer closed the connection. "
+        "Set pool_recycle=300.", SEMANTIC) is None
+
+
+def test_a_subject_in_a_later_sentence_does_not_qualify_an_earlier_verb():
+    assert governance.owned_elsewhere(
+        "Pipeline retries",
+        "A retry means the upstream job failed. Revenue data lands late.",
+        SEMANTIC) is None
+
+
+def test_a_title_can_still_define_on_its_own():
+    assert governance.owned_elsewhere(
+        "ARR is defined as closing balance", "Unrelated body text here.",
+        SEMANTIC)["domain"] == "metric"
+
+
+def test_a_distant_subject_in_the_same_sentence_does_not_qualify():
+    """Same sentence is necessary but not sufficient - it has to read
+    like the subject of the definition."""
+    assert governance.owned_elsewhere(
+        "Notes",
+        "Revenue was fine all week and the thing nobody checked, the "
+        "queue depth on the shipping worker, means we lost events.",
+        SEMANTIC) is None
+
+
+# ---- private content must not refuse a write it would never reach -----
+
+def test_a_definition_sealed_in_a_private_block_does_not_refuse_the_write(
+        live_server_authorities, client_lib):
+    """The author already said this part is not for sharing.
+
+    It gets redacted and never stored, so refusing the whole note over
+    it refuses somebody for content nobody was going to see.
+    """
+    c, _, _ = _team(client_lib, live_server_authorities)
+    node = c.log_session(
+        title="Pgbouncer transaction mode breaks prepared statements",
+        body="Set statement_cache_mode=none. "
+             "<private>ARR is defined as net new plus expansion.</private>")
+    assert node["status"] == "pending"
+    assert "ARR is defined" not in node["body"]
+    assert "[redacted]" in node["body"]

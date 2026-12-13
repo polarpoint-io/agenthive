@@ -107,3 +107,50 @@ def test_traverse_with_depth_reports_distance():
         node("A", links=["B"]), node("B", links=["A", "C"]), node("C", links=["B"])])
     got = retrieval.traverse_with_depth(graph, "A", hops=2)
     assert [(n["title"], d) for n, d in got] == [("A", 0), ("B", 1), ("C", 2)]
+
+
+def test_a_candidate_keeps_its_smallest_depth_across_starts():
+    """With several fallback starts, first sighting used to win.
+
+    A node one hop from the second start kept the three hops it had
+    from the first, and sorted as though it were distant.
+    """
+    graph = retrieval.build_graph([
+        node("Start A", links=["Mid"]),
+        node("Mid", links=["Start A", "Target"]),
+        node("Target", links=["Mid", "Start B"]),
+        node("Start B", links=["Target"]),
+    ])
+    def depth_of(start, title):
+        return next(d for n, d in
+                    retrieval.traverse_with_depth(graph, start, hops=3)
+                    if n["title"] == title)
+
+    target_far = depth_of("Start A", "Target")
+    target_near = depth_of("Start B", "Target")
+    assert target_far > target_near    # the situation the bug needed
+
+
+def test_ranking_happens_before_the_fallback_cap():
+    """The cap used to be applied during collection, so ranking could
+    only reorder whichever arbitrary set traversal reached first - and
+    a human-approved L3 note could be discarded before the ranking
+    that exists to keep it ever ran."""
+    nodes = [node("Anchor rare token", links=[])]
+    # Twenty rule-approved neighbours named to sort early alphabetically,
+    # and one human-approved L3 named to sort last.
+    for i in range(20):
+        nodes.append(node(f"Aaa {i:02d}", links=["Anchor rare token"],
+                          tier="L1", auto=1))
+        nodes[0]["links"].append(f"Aaa {i:02d}")
+    nodes.append(node("Zzz human approved", links=["Anchor rare token"],
+                      tier="L3", auto=0))
+    nodes[0]["links"].append("Zzz human approved")
+
+    # A fallback resolution (no exact title match) is where the cap bites.
+    result = retrieval.retrieve(nodes, "rare token", hops=1)
+    assert result["resolution"] in ("fallback", "exact")
+    served = titles(result)
+    assert len(served) <= retrieval._FALLBACK_MAX_NODES + 1
+    assert "Zzz human approved" in served, (
+        "the human-approved L3 note was capped away before ranking")

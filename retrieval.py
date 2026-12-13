@@ -30,6 +30,10 @@ _MIN_TOKEN_LEN = 2
 # Applied only when the anchor was not an exact title. Exact matches keep
 # the hop and hub limits the caller asked for.
 _FALLBACK_MAX_NODES = 8
+# Collect a wider pool than we serve, so the ranking has something to
+# choose from. Capping at the serving size meant whatever traversal
+# reached first was what you got, ranked or not.
+_FALLBACK_COLLECT_MAX = 64
 _FALLBACK_MAX_STARTS = 3
 _STOPWORDS = frozenset({
     "a", "an", "the", "and", "or", "of", "to", "for", "in", "on", "with",
@@ -252,22 +256,38 @@ def retrieve(approved_nodes: list, anchor_title: str, hops: int = 2,
     # unbounded treatment - the fallback cap exists to stop a vague guess
     # dragging in the graph, and an alias is not a guess.
     exact = kind in ("exact", "alias")
-    neighborhood = []
-    seen = set()
+
+    # Collect every candidate first, keeping the SMALLEST depth each was
+    # reached at. Two things were wrong with doing this as we went:
+    #
+    #   - with several fallback starts, the first sighting won the depth,
+    #     so a node one hop from start B kept the three it had from start
+    #     A, and sorted as though it were distant;
+    #   - the cap was applied during collection, so ranking could only
+    #     reorder whichever arbitrary set traversal happened to reach
+    #     first. A human-approved L3 neighbour could be discarded before
+    #     the ranking that exists to keep it ever ran.
+    #
+    # Work stays bounded: the walk itself is bounded by hops and the hub
+    # cutoff, and _FALLBACK_COLLECT_MAX stops a vague anchor dragging in
+    # the graph before we have anything to rank.
+    best_depth = {}
+    nodes_by_id = {}
     for start in starts:
         title = graph["by_slug"][start]["title"]
         for node, depth in traverse_with_depth(graph, title, hops, hub_cutoff):
-            if node["id"] in seen:
-                continue
-            seen.add(node["id"])
-            neighborhood.append((node, depth))
-            if not exact and len(neighborhood) >= _FALLBACK_MAX_NODES:
-                break
-        if not exact and len(neighborhood) >= _FALLBACK_MAX_NODES:
+            node_id = node["id"]
+            nodes_by_id.setdefault(node_id, node)
+            if node_id not in best_depth or depth < best_depth[node_id]:
+                best_depth[node_id] = depth
+        if not exact and len(best_depth) >= _FALLBACK_COLLECT_MAX:
             break
 
-    neighborhood.sort(key=lambda pair: _rank(*pair))
-    neighborhood = [node for node, _ in neighborhood]
+    ranked = sorted(((nodes_by_id[i], d) for i, d in best_depth.items()),
+                    key=lambda pair: _rank(*pair))
+    if not exact:
+        ranked = ranked[:_FALLBACK_MAX_NODES]
+    neighborhood = [node for node, _ in ranked]
 
     total_chars = sum(len(n["body"]) for n in neighborhood)
     vault_chars = sum(len(n["body"]) for n in approved_nodes) or 1

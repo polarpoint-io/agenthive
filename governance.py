@@ -488,9 +488,14 @@ def usefulness(title: str, body: str, tags=None, confirmations: int = 0,
 # ---------------------------------------------------------------------------
 
 #: Shapes that say "this is a definition of a thing owned elsewhere".
-#: Deliberately narrow: a note needs a defining verb AND a subject naming
-#: the owning domain, so an ordinary note that merely mentions revenue is
-#: not caught.
+#: Matching the verb and the subject anywhere in the note was not narrow
+#: enough: a note titled "Revenue dashboard connection resets" whose body
+#: said "ECONNRESET means the peer closed the connection" was refused as
+#: a metric definition. The verb and the subject were real and unrelated.
+#:
+#: They now have to sit in the same sentence, with the subject BEFORE the
+#: verb and close to it - which is what "X is defined as Y" looks like,
+#: and what an operational note about a revenue dashboard does not.
 _DEFINITION = re.compile(
     r"\b(is (defined|calculated|computed) as|means|is the (sum|count|total|"
     r"ratio|number) of|equals)\b", re.IGNORECASE)
@@ -507,6 +512,39 @@ _OWNED_SUBJECT = {
 }
 
 
+#: A subject this far ahead of the defining verb is probably its
+#: subject. Beyond it, the two are most likely unrelated clauses that
+#: happen to share a sentence.
+_SUBJECT_WINDOW_WORDS = 8
+
+_SENTENCE_SPLIT = re.compile(r"(?<=[.!?;:])\s+|\n+")
+
+
+def _definitions_in(title: str, body: str):
+    """Yield (domain, sentence) for each sentence that defines something.
+
+    A sentence qualifies when a defining verb has an owned subject
+    shortly before it. The title is treated as its own sentence, so
+    "How ARR is calculated" still counts, while a subject in the title
+    cannot reach down and qualify a verb three sentences into the body.
+    """
+    sentences = [title or ""]
+    sentences += _SENTENCE_SPLIT.split(body or "")
+
+    for sentence in sentences:
+        if not sentence.strip():
+            continue
+        verb = _DEFINITION.search(sentence)
+        if not verb:
+            continue
+        before = sentence[:verb.start()]
+        # Only the words immediately preceding the verb: its subject.
+        window = " ".join(before.split()[-_SUBJECT_WINDOW_WORDS:])
+        for domain, pattern in _OWNED_SUBJECT.items():
+            if pattern.search(window):
+                yield domain, sentence.strip()
+
+
 def owned_elsewhere(title: str, body: str, authorities: dict):
     """Is this note a copy of something another system owns?
 
@@ -521,13 +559,10 @@ def owned_elsewhere(title: str, body: str, authorities: dict):
     """
     if not authorities:
         return None
-    text = (title or "") + "\n" + (body or "")
-    if not _DEFINITION.search(text):
-        return None
 
-    for domain, pattern in _OWNED_SUBJECT.items():
+    for domain, sentence in _definitions_in(title, body):
         authority = authorities.get(domain)
-        if authority and pattern.search(text):
+        if authority:
             return {
                 "domain": domain,
                 "authority": authority,

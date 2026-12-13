@@ -332,3 +332,33 @@ def test_facts_endpoint_refuses_to_serve_an_auto_approved_note(live_server, clie
 
     served = c._request("GET", f"/teams/{c.team_id}/facts")
     assert all(f["id"] != node["id"] for f in served["facts"])
+
+
+def test_a_human_can_take_over_a_note_a_rule_approved(live_server, client_lib):
+    """A rule-approved note has two disadvantages a human can lift.
+
+    It is never served as a fact, and it ranks below human-approved
+    notes. Approving it used to return success and change neither, so
+    there was no way back for a note a rule let in - and no sign that
+    nothing had happened.
+    """
+    c, _, _ = _team(client_lib, live_server)
+    c.create_auto_approve_rule(match_tag="routine")
+    node = c.log_session(title="Redis eviction policy under memory pressure",
+                         body=GOOD_BODY, tags=["routine"])
+    assert node["auto_approved"] == 1
+
+    after = c.approve(node["id"])
+    assert after["auto_approved"] == 0, "a human vouching for it must count"
+    # The trail of which rule originally let it in survives.
+    assert after["rule_id"]
+
+
+def test_rejecting_does_not_invent_a_rule(live_server, client_lib):
+    """Only an approval changes who vouches for a note."""
+    c, _, _ = _team(client_lib, live_server)
+    node = c.log_session(title="Kafka consumer rebalance storm", body=GOOD_BODY)
+    assert node["auto_approved"] == 0
+
+    after = c.reject(node["id"], reason="not useful")
+    assert after["auto_approved"] == 0

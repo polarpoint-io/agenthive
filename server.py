@@ -710,6 +710,19 @@ class Handler(BaseHTTPRequestHandler):
                 f"it is capped at {governance.MAX_FACT_CHARS} characters. This is "
                 f"{len(body['body'].strip())}. Log it as an ordinary note instead - "
                 "it will still be reachable by anchor.")
+        # Strip FIRST, then judge what is left.
+        #
+        # Everything below reads the note, and the author has already
+        # said which parts of it are not for sharing. Judging the raw
+        # text meant a definition sealed inside a <private> block - text
+        # that would be redacted and never stored - could refuse the
+        # whole write. The author is then refused over content nobody
+        # was ever going to see.
+        clean_title, t_stripped = governance.strip_private(body["title"])
+        clean_body, b_stripped = governance.strip_private(body["body"])
+        stripped = t_stripped + b_stripped
+        metrics.record_private_stripped(stripped, team=params["team_id"])
+
         # Retrieval matches titles and nothing else, so a title nobody
         # would type is a note nobody will ever be served. Refusing it
         # here - while the author is still present and knows what the
@@ -717,7 +730,7 @@ class Handler(BaseHTTPRequestHandler):
         # reviewer's attention now and produces a node that is dead
         # weight forever, which is most of why a full graph can still
         # feel useless.
-        quality = governance.title_quality(body["title"])
+        quality = governance.title_quality(clean_title)
         if not quality["findable"] and CONFIG.reject_unfindable_titles:
             raise ValueError(
                 "this title cannot be found by retrieval. "
@@ -734,7 +747,7 @@ class Handler(BaseHTTPRequestHandler):
         # copy. Refused with a pointer to the real thing - and only for
         # domains this team has actually declared an authority for.
         owned = governance.owned_elsewhere(
-            body["title"], body["body"], CONFIG.authorities)
+            clean_title, clean_body, CONFIG.authorities)
         if owned:
             metrics.record_owned_elsewhere(owned["domain"],
                                             team=params["team_id"])
@@ -745,14 +758,9 @@ class Handler(BaseHTTPRequestHandler):
         # do with a body is a judgement, and refusing a write over a
         # missing backtick would lose real knowledge. It is recorded,
         # shown to the reviewer and orderable instead.
-        graded = governance.usefulness(body["title"], body["body"],
+        graded = governance.usefulness(clean_title, clean_body,
                                         body.get("tags"))
         metrics.record_usefulness(graded, team=params["team_id"])
-
-        clean_title, t_stripped = governance.strip_private(body["title"])
-        clean_body, b_stripped = governance.strip_private(body["body"])
-        stripped = t_stripped + b_stripped
-        metrics.record_private_stripped(stripped, team=params["team_id"])
 
         with tracing.TRACER.start_as_current_span("memory.write") as span:
             span.set_attribute("agenthive.private_blocks_stripped", stripped)
